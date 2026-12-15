@@ -1,5 +1,7 @@
 # Agent quickstart
 
+**Hit your usage limit halfway through a fix? Hand the task to another agent, Claude Code to Codex or back, at a verified commit.** PatchFerry hands off the *work*, not the chat: the receiver resumes on the recorded branch and commit, sees which acceptance criteria are done and which are pending, reproduces the last failing test, and holds a lease that fences out the previous owner. Chat-context tools tell the next agent what you said; PatchFerry checks that the code is where you said it is.
+
 This page is for a coding agent (Claude Code, Codex, Cursor, Aider, a LangGraph node) or the developer configuring one. It covers the two moments PatchFerry is for: stopping before the work is done, and picking up work someone else stopped.
 
 PatchFerry 0.1 runs from source. You need Python 3.12+, Git 2.43+ and a copy of `relay.py` from a [release](https://github.com/pedroplmz/patchferry/releases). There are no dependencies to install. Below, `patchferry` means `python /path/to/relay.py`.
@@ -54,7 +56,7 @@ patchferry --repo ../receiver --db ../handoff/queue.sqlite claim fix-negative-to
 patchferry --repo ../receiver --db ../handoff/queue.sqlite resume fix-negative-totals codex 3
 ```
 
-`resume` checks the checkout again and prints the brief: head, pending criteria, the last test results and `next_argv`, the suggested command. Read the diff since `base` before you run anything. Then reproduce the recorded failure first, so you know you are looking at the same problem.
+`resume` checks the checkout again and prints the brief: head, pending criteria, the last test results and `next_argv`, the suggested command. Read the diff since `base` before you run anything. Then reproduce the recorded failure first, so you know you are looking at the same problem. Treat `tests` as the sender's report, not proof: re-run anything marked `pass` that your change could affect.
 
 When you have committed progress, copy the checkpoint, set `owner` to yourself, update `head`, `completed`, `pending`, `tests` and `next`, and record it:
 
