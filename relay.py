@@ -100,7 +100,7 @@ def validate(cp, repo):
     check_worktree(repo, action)
     ancestor(repo,base,head)
     need(not git(repo,"rev-list","--merges",f"{base}..{head}"), "merge revision not permitted")
-    touched = git(repo,"log","--format=","--name-only","-z","--no-renames","--no-ext-diff",f"{base}..{head}")
+    touched = git(repo,"log","--no-show-signature","--format=","--name-only","-z","--no-renames","--no-ext-diff",f"{base}..{head}")
     need(all(beneath(p,scope) for p in touched.split("\0") if p), "revision changes outside scope")
     if action and action["kind"] == "test":
         need(git(repo,"ls-tree",head,"--",action["path"]).startswith(
