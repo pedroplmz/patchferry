@@ -9,12 +9,14 @@ import tempfile
 import unittest
 
 CLI = Path(__file__).with_name("relay.py")
+sys.path.insert(0, str(CLI.parent))
+from relay import find_git
 
 def git(repo, *args):
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                GIT_TEMPLATE_DIR="", GIT_TERMINAL_PROMPT="0")
-    return subprocess.check_output(["git", "-c", f"core.hooksPath={os.devnull}",
+    return subprocess.check_output([find_git(repo, os.getcwd()), "-c", f"core.hooksPath={os.devnull}",
                                     "-C", str(repo), *args], text=True, env=env,
                                    stderr=subprocess.PIPE).strip()
 

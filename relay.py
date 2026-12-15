@@ -14,7 +14,6 @@ TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
 SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", re.ASCII)
 FIELDS = set("version task owner branch base head scope completed tests pending next blockers".split())
 LIMIT = 32768
-GIT = None
 WINDOWS_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
 
 def need(condition, reason):
@@ -33,31 +32,38 @@ def safe_path(s):
 def beneath(path, scope):
     return safe_path(path) and path.startswith(scope + "/")
 
-def find_git():
-    # Resolve Git only from absolute PATH entries. A bare "git" would let Windows
-    # run git.exe from the current directory, and an empty or relative PATH entry
-    # would do the same on POSIX: a cloned checkout could supply that file.
+def _canonical(path):
+    return os.path.normcase(os.path.realpath(path))
+
+def _within(path, root):
+    path, root = _canonical(path), _canonical(root)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+def find_git(*untrusted):
+    # Resolve Git from absolute PATH entries that are not inside the checkout or the
+    # current directory, following links. A bare "git" would let Windows run git.exe
+    # from the current directory, and an empty or relative PATH entry would do the
+    # same on POSIX. PATH itself and the Git install are trusted (see SECURITY.md).
     names = ["git"]
     if os.name == "nt":
-        exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
-        names = ["git" + e.lower() for e in exts if e.lower() in (".exe", ".com")]
+        names = ["git.exe", "git.com"]
+    roots = [r for r in untrusted if r]
     for entry in os.environ.get("PATH", "").split(os.pathsep):
-        if not entry or not os.path.isabs(entry):
+        if not entry or not os.path.isabs(entry) or any(_within(entry, r) for r in roots):
             continue
         for name in names:
             candidate = os.path.join(entry, name)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if (os.path.isfile(candidate) and os.access(candidate, os.X_OK)
+                    and not any(_within(candidate, r) for r in roots)):
                 return candidate
-    raise ValueError("Git not found in an absolute PATH entry")
+    raise ValueError("Git not found in a trusted absolute PATH entry")
 
 def git(repo, *args):
-    global GIT
-    if GIT is None:
-        GIT = find_git()
+    exe = find_git(repo, os.getcwd())
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0",
                GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
-    return subprocess.check_output([GIT, "--no-pager", "-c", "core.fsmonitor=false",
+    return subprocess.check_output([exe, "--no-pager", "-c", "core.fsmonitor=false",
                                     "-c", "core.ignoreStat=false", "-c", "core.filemode=true",
                                     "-c", "log.showSignature=false",
                                     "-C", str(repo), *args], stderr=subprocess.DEVNULL,
