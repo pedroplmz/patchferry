@@ -1,0 +1,74 @@
+name: Publish to PyPI
+# Runs only for a version tag. Uploads with PyPI Trusted Publishing (OIDC): no stored token.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --upgrade build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - name: Tag must match the version in relay.py
+        run: |
+          test "$(ls dist/*.whl)" = "dist/patchferry-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+      - name: Unit tests, then a full hand-off with the installed wheel
+        run: |
+          python -B -m unittest
+          python -m venv /tmp/venv
+          /tmp/venv/bin/python -m pip install --no-index --no-deps dist/*.whl
+          test "$(/tmp/venv/bin/patchferry --version)" = "patchferry ${GITHUB_REF_NAME#v}"
+      - name: Hand a task from sender to receiver with the installed CLI
+        shell: bash
+        env:
+          PF: /tmp/venv/bin/patchferry
+        run: |
+          set -euo pipefail
+          W=$(mktemp -d); cd "$W"
+          export GIT_AUTHOR_NAME=smoke GIT_AUTHOR_EMAIL=smoke@example.invalid GIT_COMMITTER_NAME=smoke GIT_COMMITTER_EMAIL=smoke@example.invalid
+          git init -q -b feature/smoke src; cd src; mkdir app
+          printf 'import unittest\n' > app/test_calc.py; git add .; git commit -qm base; B=$(git rev-parse HEAD)
+          printf 'x = 1\n' > app/calc.py; git add .; git commit -qm work; H=$(git rev-parse HEAD); cd ..
+          cp_json() { printf '{"version":1,"task":"smoke","owner":"%s","branch":"feature/smoke","base":"%s","head":"%s","scope":"app","completed":%s,"pending":%s,"tests":{"t":"%s"},"next":%s,"blockers":[]}' "$@"; }
+          cp_json sender "$B" "$H" '[]' '["t"]' fail '{"kind":"test","path":"app/test_calc.py"}' > a.json
+          "$PF" --repo src validate a.json
+          "$PF" --repo src --db q.sqlite init a.json --allow sender --allow receiver --require t
+          "$PF" --db q.sqlite interrupt smoke sender 1
+          git clone -q --branch feature/smoke src recv
+          "$PF" --repo recv --db q.sqlite claim smoke receiver 2
+          "$PF" --repo recv --db q.sqlite resume smoke receiver 3 > /dev/null
+          if "$PF" --db q.sqlite interrupt smoke sender 1 2>/dev/null; then echo "stale write accepted"; exit 1; fi
+          cd recv; printf 'x = 2\n' > app/calc.py; git commit -qam fix; F=$(git rev-parse HEAD); cd ..
+          cp_json receiver "$B" "$F" '["t"]' '[]' pass null > b.json
+          "$PF" --repo recv --db q.sqlite finish smoke receiver 3 b.json | grep -q '"status": "done"'
+          echo "smoke: hand-off completed with $("$PF" --version)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: build
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/patchferry/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
