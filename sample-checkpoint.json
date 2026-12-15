@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "task": "calculator",
+  "owner": "sender",
+  "branch": "feature/calculator",
+  "base": "0000000000000000000000000000000000000000",
+  "head": "1111111111111111111111111111111111111111",
+  "scope": "app",
+  "completed": ["accepts-valid"],
+  "pending": ["rejects-negative"],
+  "tests": {"accepts-valid": "pass", "rejects-negative": "fail"},
+  "next": {"kind": "test", "path": "app/test_calculator.py"},
+  "blockers": []
+}
