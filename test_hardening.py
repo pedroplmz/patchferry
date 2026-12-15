@@ -1,4 +1,10 @@
 import os
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
 import unittest
 
 import test_relay
@@ -105,6 +111,48 @@ class Hardening(unittest.TestCase):
         self.assertFalse(sentinel.exists())
         self.assertEqual((self.repo / '.git' / 'config').read_bytes(), config,
                          'validate must not modify repository configuration')
+
+    def test_git_is_resolved_only_from_absolute_path_entries(self):
+        import relay
+        trusted = Path(shutil.which('git')).parent
+        planted = self.root / 'planted'
+        planted.mkdir()
+        for name in ('git', 'git.exe', 'git.cmd', 'git.bat', 'git.com'):
+            (planted / name).write_text('planted\n')
+            (planted / name).chmod(0o755)
+        old_cwd, old_path = os.getcwd(), os.environ.get('PATH', '')
+        try:
+            os.chdir(planted)
+            for path in (os.pathsep.join(['', str(trusted)]), os.pathsep.join(['.', str(trusted)]),
+                         os.pathsep.join(['planted', str(trusted)])):
+                with self.subTest(path=path):
+                    os.environ['PATH'] = path
+                    found = Path(relay.find_git())
+                    self.assertTrue(found.is_absolute())
+                    self.assertEqual(found.parent.resolve(), trusted.resolve())
+            os.environ['PATH'] = '.'
+            with self.assertRaises(ValueError):
+                relay.find_git()
+        finally:
+            os.chdir(old_cwd)
+            os.environ['PATH'] = old_path
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX executable sentinel')
+    def test_committed_git_in_checkout_never_runs(self):
+        from test_relay import commit
+        sentinel = self.root / 'planted-git-ran'
+        commit(self.repo, 'git', f'#!/bin/sh\necho ran >> "{sentinel}"\nexit 1\n')
+        (self.repo / 'git').chmod(0o755)
+        head = git(self.repo, 'rev-parse', 'HEAD')
+        cp = dict(self.payload, head=head)
+        self.json.write_text(json.dumps(cp))
+        real = str(Path(shutil.which('git')).parent)
+        for path in (os.pathsep.join(['', real]), os.pathsep.join(['.', real])):
+            with self.subTest(path=path):
+                env = dict(os.environ, PATH=path)
+                subprocess.run([sys.executable, '-B', str(test_relay.CLI), 'validate', str(self.json)],
+                               cwd=self.repo, env=env, capture_output=True, text=True)
+                self.assertFalse(sentinel.exists())
 
     def test_ignored_next_file_is_not_a_safe_edit_target(self):
         (self.repo / '.git/info').mkdir(exist_ok=True)

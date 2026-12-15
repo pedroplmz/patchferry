@@ -14,6 +14,7 @@ TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
 SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", re.ASCII)
 FIELDS = set("version task owner branch base head scope completed tests pending next blockers".split())
 LIMIT = 32768
+GIT = None
 WINDOWS_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
 
 def need(condition, reason):
@@ -32,11 +33,31 @@ def safe_path(s):
 def beneath(path, scope):
     return safe_path(path) and path.startswith(scope + "/")
 
+def find_git():
+    # Resolve Git only from absolute PATH entries. A bare "git" would let Windows
+    # run git.exe from the current directory, and an empty or relative PATH entry
+    # would do the same on POSIX: a cloned checkout could supply that file.
+    names = ["git"]
+    if os.name == "nt":
+        exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+        names = ["git" + e.lower() for e in exts if e.lower() in (".exe", ".com")]
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry or not os.path.isabs(entry):
+            continue
+        for name in names:
+            candidate = os.path.join(entry, name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    raise ValueError("Git not found in an absolute PATH entry")
+
 def git(repo, *args):
+    global GIT
+    if GIT is None:
+        GIT = find_git()
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0",
                GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
-    return subprocess.check_output(["git", "--no-pager", "-c", "core.fsmonitor=false",
+    return subprocess.check_output([GIT, "--no-pager", "-c", "core.fsmonitor=false",
                                     "-c", "core.ignoreStat=false", "-c", "core.filemode=true",
                                     "-c", "log.showSignature=false",
                                     "-C", str(repo), *args], stderr=subprocess.DEVNULL,
