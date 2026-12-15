@@ -1,0 +1,94 @@
+# Agent quickstart
+
+This page is for a coding agent (Claude Code, Codex, Cursor, Aider, a LangGraph node) or the developer configuring one. It covers the two moments PatchFerry is for: stopping before the work is done, and picking up work someone else stopped.
+
+PatchFerry 0.1 runs from source. You need Python 3.12+, Git 2.43+ and a copy of `relay.py` from a [release](https://github.com/pedroplmz/patchferry/releases). There are no dependencies to install. Below, `patchferry` means `python /path/to/relay.py`.
+
+## Before you start: one clean feature branch
+
+- Commit your work on a feature branch (not `main`, `master` or `HEAD`) and leave `git status` empty.
+- Every commit since the base touches files inside one directory, the `scope`.
+- Keep the checkpoint JSON and the SQLite queue outside the checkout, for example in `../handoff/`.
+
+## When you have to stop
+
+1. Commit what you have, even if tests fail.
+2. Write a checkpoint. Use full 40-character commit IDs from `git rev-parse`.
+
+```json
+{
+  "version": 1,
+  "task": "fix-negative-totals",
+  "owner": "claude",
+  "branch": "feature/negative-totals",
+  "base": "<commit before your first change>",
+  "head": "<output of git rev-parse HEAD>",
+  "scope": "app",
+  "completed": ["accepts-valid"],
+  "pending": ["rejects-negative"],
+  "tests": {"accepts-valid": "pass", "rejects-negative": "fail"},
+  "next": {"kind": "test", "path": "app/test_calculator.py"},
+  "blockers": []
+}
+```
+
+Criterion IDs are short names for acceptance checks. `tests` holds what you observed (`pass`, `fail`, `not_run`); PatchFerry records it, it does not run it. `next` is the one action you would take next: `test` a Python file or `edit` a file, inside `scope`.
+
+3. Validate, register and release the task.
+
+```console
+patchferry --repo . validate ../handoff/checkpoint.json
+patchferry --repo . --db ../handoff/queue.sqlite init ../handoff/checkpoint.json \
+  --allow claude --allow codex --require accepts-valid --require rejects-negative
+patchferry --db ../handoff/queue.sqlite interrupt fix-negative-totals claude 1
+```
+
+Every queue change prints the new `generation`. You need the current one for your next write.
+
+## When you pick up work
+
+```console
+patchferry --db ../handoff/queue.sqlite inspect fix-negative-totals
+git clone --branch feature/negative-totals <source> ../receiver   # or a fresh worktree
+patchferry --repo ../receiver --db ../handoff/queue.sqlite claim fix-negative-totals codex 2
+patchferry --repo ../receiver --db ../handoff/queue.sqlite resume fix-negative-totals codex 3
+```
+
+`resume` checks the checkout again and prints the brief: head, pending criteria, the last test results and `next_argv`, the suggested command. Read the diff since `base` before you run anything. Then reproduce the recorded failure first, so you know you are looking at the same problem.
+
+When you have committed progress, copy the checkpoint, set `owner` to yourself, update `head`, `completed`, `pending`, `tests` and `next`, and record it:
+
+```console
+patchferry --repo ../receiver --db ../handoff/queue.sqlite save   fix-negative-totals codex 3 ../handoff/progress.json
+patchferry --repo ../receiver --db ../handoff/queue.sqlite finish fix-negative-totals codex 3 ../handoff/done.json
+```
+
+`finish` needs empty `pending` and `blockers`, `next: null`, and every required test `pass`. Task, base, branch, scope and the set of criteria cannot change between saves.
+
+## Errors you will see
+
+| Message | Meaning | Do this |
+|---|---|---|
+| `stale lease generation` | Someone else wrote since you last read | `inspect`, then retry with the current generation |
+| `stale checkpoint revision` | HEAD is not the recorded commit | `git switch <branch>` and `git reset --hard <head>` in a disposable checkout |
+| `dirty checkout` | Uncommitted or untracked files | Commit or remove them; use a clean clone |
+| `revision changes outside scope` | A commit since base touches another directory | Narrow the commits or start a new task with a wider scope |
+| `provider marked unavailable` | This actor interrupted the task earlier | Hand off to another registered actor |
+| `checkpoint policy changed` | Task, owner, base, scope or branch differs | Keep those fields as recorded |
+
+## Put it in your agent's instructions
+
+Paste this into `CLAUDE.md`, `AGENTS.md` or your system prompt, adjusting paths:
+
+```markdown
+## Handing off unfinished work
+- If you must stop before the task is done, commit on the feature branch, write a PatchFerry checkpoint to ../handoff/, run `validate`, then `save` (or `init` + `interrupt` for a new task). Report the generation you got back.
+- When you are asked to continue a task, run `inspect`, `claim` and `resume` before reading or changing code. Reproduce the recorded failing test before fixing it.
+- Never edit the checkpoint of a task you do not hold, and never reuse an old generation.
+```
+
+## Limits
+
+PatchFerry is for agents and developers sharing one trusted machine. It does not authenticate actors, isolate untrusted repositories, or prove a test ran. Read the [threat model](../SECURITY.md).
+
+See [examples/langgraph](../examples/langgraph/) for a runnable two-agent graph.
