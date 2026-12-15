@@ -23,7 +23,7 @@ class Hardening(unittest.TestCase):
 
     def test_configured_external_filter_is_rejected(self):
         git(self.repo, 'config', 'filter.custom.clean', 'exit 1')
-        self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+        self.assertIn('clean/process filters are unsupported', self.call('validate', checkpoint=self.payload, ok=False))
 
     def arm_filter_sentinel(self, key):
         """Route app/core.py through a filter that records any run, then stat-dirty it."""
@@ -44,7 +44,7 @@ class Hardening(unittest.TestCase):
 
     def test_filter_is_rejected_before_any_filter_runs(self):
         sentinel = self.arm_filter_sentinel('filter.probe.clean')
-        self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+        self.assertIn('clean/process filters are unsupported', self.call('validate', checkpoint=self.payload, ok=False))
         self.assertFalse(sentinel.exists())
 
     def test_filter_key_variants_are_rejected(self):
@@ -59,18 +59,18 @@ class Hardening(unittest.TestCase):
                 self.setUp()
                 for key, value in entries:
                     git(self.repo, 'config', '--add', key, value)
-                self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+                self.assertIn('clean/process filters are unsupported', self.call('validate', checkpoint=self.payload, ok=False))
 
     def test_filter_from_included_config_is_rejected(self):
         included = self.root / 'included.gitconfig'
         included.write_text('[filter "probe"]\n\tclean = cat\n')
         git(self.repo, 'config', 'include.path', included.as_posix())
-        self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+        self.assertIn('clean/process filters are unsupported', self.call('validate', checkpoint=self.payload, ok=False))
 
     def test_filter_from_worktree_config_is_rejected(self):
         git(self.repo, 'config', 'extensions.worktreeConfig', 'true')
         git(self.repo, 'config', '--worktree', 'filter.probe.process', 'cat')
-        self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+        self.assertIn('clean/process filters are unsupported', self.call('validate', checkpoint=self.payload, ok=False))
 
     def test_ignored_next_file_is_not_a_safe_edit_target(self):
         (self.repo / '.git/info').mkdir(exist_ok=True)
