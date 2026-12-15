@@ -38,6 +38,7 @@ def git(repo, *args):
                GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
     return subprocess.check_output(["git", "--no-pager", "-c", "core.fsmonitor=false",
                                     "-c", "core.ignoreStat=false", "-c", "core.filemode=true",
+                                    "-c", "log.showSignature=false",
                                     "-C", str(repo), *args], stderr=subprocess.DEVNULL,
                                    text=True, encoding="utf-8", env=env, timeout=8)
 

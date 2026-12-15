@@ -72,6 +72,27 @@ class Hardening(unittest.TestCase):
         git(self.repo, 'config', '--worktree', 'filter.probe.process', 'cat')
         self.assertIn('clean/process filters are unsupported', self.call('validate', checkpoint=self.payload, ok=False))
 
+    def test_repo_configured_signature_program_never_runs(self):
+        sentinel = self.root / 'gpg-ran'
+        program = self.root / 'fake-gpg'
+        program.write_text(f'#!/bin/sh\necho ran >> "{sentinel.as_posix()}"\nexit 1\n', newline='\n')
+        program.chmod(0o755)
+        git(self.repo, 'config', 'log.showSignature', 'true')
+        git(self.repo, 'config', 'gpg.program', program.as_posix())
+        raw = git(self.repo, 'cat-file', 'commit', 'HEAD')
+        header, _, message = raw.partition('\n\n')
+        signed = (header + '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n'
+                  ' AAAA\n -----END PGP SIGNATURE-----\n\n' + message + '\n')
+        signature_file = self.root / 'signed-commit'
+        signature_file.write_text(signed, newline='\n')
+        head = git(self.repo, 'hash-object', '-t', 'commit', '-w', str(signature_file))
+        git(self.repo, 'update-ref', 'refs/heads/relay-demo', head)
+        git(self.repo, 'log', '-1', '--format=%H', head)
+        self.assertTrue(sentinel.exists(), 'control: plain git log runs gpg.program')
+        sentinel.unlink()
+        self.call('validate', checkpoint=dict(self.payload, head=head))
+        self.assertFalse(sentinel.exists())
+
     def test_ignored_next_file_is_not_a_safe_edit_target(self):
         (self.repo / '.git/info').mkdir(exist_ok=True)
         (self.repo / '.git/info/exclude').write_text('app/generated.py\n')
