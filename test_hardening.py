@@ -200,10 +200,11 @@ class Hardening(unittest.TestCase):
         cp = dict(self.payload, base=base, head=head)
         self.json.write_text(json.dumps(cp))
         real = str(Path(shutil.which('git')).parent)
+        sh = shutil.which('sh')  # absolute: the narrowed PATH may not contain sh (macOS: /bin)
         for entry in ('', '.', str(self.repo)):
             with self.subTest(entry=entry):
                 env = dict(os.environ, PATH=os.pathsep.join([entry, real]))
-                control = subprocess.run(['sh', '-c', 'git --version'], cwd=self.repo, env=env,
+                control = subprocess.run([sh, '-c', 'git --version'], cwd=self.repo, env=env,
                                          capture_output=True, text=True)
                 self.assertTrue(sentinel.exists(), 'control: plain PATH lookup runs the planted git')
                 self.assertNotEqual(control.returncode, 0)
