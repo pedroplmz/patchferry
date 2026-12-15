@@ -8,8 +8,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ['3.12', '3.14']
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.12', '3.13', '3.14']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -18,6 +18,22 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ matrix.python }}
+      - run: git --version
       - run: python -B -m unittest -v
       - run: python -B demo.py
       - run: python -B benchmark.py
+  minimum-git:
+    # Ubuntu 24.04 packages Git 2.43.0 and Python 3.12.3: the documented minimums.
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    steps:
+      - run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git python3 ca-certificates
+      - run: git --version && python3 --version
+      - run: git --version | grep -q '^git version 2\.43\.'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest -v
+      - run: python3 -B demo.py
+      - run: python3 -B benchmark.py
