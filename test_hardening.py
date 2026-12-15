@@ -1,3 +1,4 @@
+import os
 import unittest
 
 import test_relay
@@ -22,6 +23,53 @@ class Hardening(unittest.TestCase):
 
     def test_configured_external_filter_is_rejected(self):
         git(self.repo, 'config', 'filter.custom.clean', 'exit 1')
+        self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+
+    def arm_filter_sentinel(self, key):
+        """Route app/core.py through a filter that records any run, then stat-dirty it."""
+        sentinel = self.root / 'filter-ran'
+        git(self.repo, 'config', key, f'cat; echo ran >> "{sentinel.as_posix()}"')
+        (self.repo / '.git/info').mkdir(exist_ok=True)
+        (self.repo / '.git/info/attributes').write_text('app/core.py filter=probe\n')
+        core = self.repo / 'app/core.py'
+        stat = core.stat()
+        os.utime(core, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+        return sentinel
+
+    def test_filter_sentinel_detects_a_status_run(self):
+        # Control: plain `git status` runs the armed clean filter, so the sentinel is meaningful.
+        sentinel = self.arm_filter_sentinel('filter.probe.clean')
+        git(self.repo, 'status', '--porcelain')
+        self.assertTrue(sentinel.exists())
+
+    def test_filter_is_rejected_before_any_filter_runs(self):
+        sentinel = self.arm_filter_sentinel('filter.probe.clean')
+        self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+        self.assertFalse(sentinel.exists())
+
+    def test_filter_key_variants_are_rejected(self):
+        variants = {
+            'mixed case': [('FILTER.probe.CLEAN', 'cat')],
+            'mixed case subsection': [('filter.Probe.clean', 'cat')],
+            'dotted subsection': [('filter.a.b.process', 'cat')],
+            'multiple values': [('filter.probe.clean', 'cat'), ('filter.probe.clean', 'cat')],
+        }
+        for name, entries in variants.items():
+            with self.subTest(name):
+                self.setUp()
+                for key, value in entries:
+                    git(self.repo, 'config', '--add', key, value)
+                self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+
+    def test_filter_from_included_config_is_rejected(self):
+        included = self.root / 'included.gitconfig'
+        included.write_text('[filter "probe"]\n\tclean = cat\n')
+        git(self.repo, 'config', 'include.path', included.as_posix())
+        self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
+
+    def test_filter_from_worktree_config_is_rejected(self):
+        git(self.repo, 'config', 'extensions.worktreeConfig', 'true')
+        git(self.repo, 'config', '--worktree', 'filter.probe.process', 'cat')
         self.assertIn('filter', self.call('validate', checkpoint=self.payload, ok=False))
 
     def test_ignored_next_file_is_not_a_safe_edit_target(self):
