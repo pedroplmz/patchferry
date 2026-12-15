@@ -51,7 +51,7 @@ Queue mutations return the new generation. `inspect`, `resume`, and `validate` a
 - Full Git object ID matches HEAD on the named branch. Revisions since base must be linear and confined to the declared directory.
 - Claim and resume check the checkout. The task's criterion set, base, branch, and scope stay fixed across saves. Save and finish also require the new commit to descend from the previous checkpoint.
 - SQLite compares owner and generation inside the write transaction. Competing claims produce one winner, and an uncommitted write rolls back when its process exits.
-- Test outcomes are reports supplied by the sender or receiver. The CLI inspects Git, prints JSON, and leaves code execution to the caller.
+- Test outcomes are reports supplied by the sender or receiver. The CLI inspects Git and prints JSON. It never runs your tests or checkpoint text, and it runs Git only with the controls listed in the [threat model](SECURITY.md#git-invocation-controls). It does not make an untrusted checkout safe to validate.
 
 Read the [threat model](SECURITY.md) before sharing a queue. See [benchmarks and prior art](BENCHMARKS.md) for the comparison with manual handoffs and transcript-oriented tools.
 

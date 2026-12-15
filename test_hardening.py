@@ -93,6 +93,19 @@ class Hardening(unittest.TestCase):
         self.call('validate', checkpoint=dict(self.payload, head=head))
         self.assertFalse(sentinel.exists())
 
+    def test_signing_config_on_unsigned_history_validates_without_running_program(self):
+        sentinel = self.root / 'gpg-ran'
+        program = self.root / 'fake-gpg'
+        program.write_text(f'#!/bin/sh\necho ran >> "{sentinel.as_posix()}"\nexit 1\n', newline='\n')
+        program.chmod(0o755)
+        git(self.repo, 'config', 'log.showSignature', 'true')
+        git(self.repo, 'config', 'gpg.program', program.as_posix())
+        config = (self.repo / '.git' / 'config').read_bytes()
+        self.assertEqual(self.call('validate', checkpoint=self.payload)['head'], self.payload['head'])
+        self.assertFalse(sentinel.exists())
+        self.assertEqual((self.repo / '.git' / 'config').read_bytes(), config,
+                         'validate must not modify repository configuration')
+
     def test_ignored_next_file_is_not_a_safe_edit_target(self):
         (self.repo / '.git/info').mkdir(exist_ok=True)
         (self.repo / '.git/info/exclude').write_text('app/generated.py\n')

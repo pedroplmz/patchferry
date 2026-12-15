@@ -1,6 +1,6 @@
 # 0.1.1
 
-- Security (PF-SA-001, low): stop a repository-configured signing program from running during `validate`. Every Git call now sets `log.showSignature=false`. See [SECURITY.md](SECURITY.md#fixed-issues).
+- Security (PF-SA-001, low): stop a repository-configured signing program from running during `validate`. Every Git call now sets `log.showSignature=false`, and the history call also passes `--no-show-signature`. See [SECURITY.md](SECURITY.md#fixed-issues).
 - Tests: cover more filter variants (mixed case, subsections, multiple values, `include.path`, worktree config) and prove with sentinel scripts that no filter or signing program runs.
 - CI: run on Linux, Windows and macOS with Python 3.12, 3.13 and 3.14, plus Ubuntu 24.04's packaged Git 2.43.0, the minimum supported version.
 - Docs: list every Git call and its controls in SECURITY.md.
