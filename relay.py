@@ -39,22 +39,27 @@ def _within(path, root):
     path, root = _canonical(path), _canonical(root)
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
-def find_git(*untrusted):
-    # Resolve Git from absolute PATH entries that are not inside the checkout or the
-    # current directory, following links. A bare "git" would let Windows run git.exe
-    # from the current directory, and an empty or relative PATH entry would do the
-    # same on POSIX. PATH itself and the Git install are trusted (see SECURITY.md).
+def find_git(checkout=None, cwd=None):
+    # Resolve Git from absolute PATH entries, following links. A bare "git" would let
+    # Windows run git.exe from the current directory, and an empty or relative PATH
+    # entry would do the same on POSIX. Skip anything inside the checkout, and the
+    # current directory itself (not its subdirectories, which may hold the real Git,
+    # e.g. ~/.local/bin run from ~, or anything run from /). PATH and the Git install
+    # are otherwise trusted (see SECURITY.md).
     names = ["git"]
     if os.name == "nt":
         names = ["git.exe", "git.com"]
-    roots = [r for r in untrusted if r]
+    here = _canonical(cwd) if cwd else None
+    def untrusted(path):
+        return (checkout and _within(path, checkout)) or (here and _canonical(path) == here)
     for entry in os.environ.get("PATH", "").split(os.pathsep):
-        if not entry or not os.path.isabs(entry) or any(_within(entry, r) for r in roots):
+        if not entry or not os.path.isabs(entry) or untrusted(entry):
             continue
         for name in names:
             candidate = os.path.join(entry, name)
             if (os.path.isfile(candidate) and os.access(candidate, os.X_OK)
-                    and not any(_within(candidate, r) for r in roots)):
+                    and not untrusted(candidate)
+                    and not untrusted(os.path.dirname(os.path.realpath(candidate)))):
                 return candidate
     raise ValueError("Git not found in a trusted absolute PATH entry")
 

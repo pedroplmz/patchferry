@@ -147,6 +147,45 @@ class Hardening(unittest.TestCase):
             os.chdir(old_cwd)
             os.environ['PATH'] = old_path
 
+    def test_git_beneath_cwd_but_outside_checkout_is_found(self):
+        # Only the checkout is an untrusted subtree; the current directory is untrusted
+        # only as itself. Git installed under the cwd (e.g. ~/.local/bin run from ~) works.
+        import relay
+        bin_dir = self.root / 'home' / '.local' / 'bin'
+        bin_dir.mkdir(parents=True)
+        name = 'git.exe' if os.name == 'nt' else 'git'
+        (bin_dir / name).write_text('stand-in\n')
+        (bin_dir / name).chmod(0o755)
+        old_path = os.environ.get('PATH', '')
+        try:
+            os.environ['PATH'] = str(bin_dir)
+            found = relay.find_git(self.repo, str(self.root / 'home'))
+            self.assertEqual(Path(found).resolve(), (bin_dir / name).resolve())
+            found = relay.find_git(self.repo, str(self.root))
+            self.assertEqual(Path(found).resolve(), (bin_dir / name).resolve())
+            with self.assertRaises(ValueError):
+                relay.find_git(self.repo, str(bin_dir))
+            elsewhere = self.root / 'elsewhere'
+            elsewhere.mkdir()
+            try:
+                (elsewhere / name).symlink_to(bin_dir / name)
+            except OSError:
+                pass
+            else:  # a git elsewhere on PATH that links into the current directory
+                os.environ['PATH'] = str(elsewhere)
+                with self.assertRaises(ValueError):
+                    relay.find_git(self.repo, str(bin_dir))
+        finally:
+            os.environ['PATH'] = old_path
+
+    def test_validate_from_filesystem_root_finds_git(self):
+        anchor = Path(shutil.which('git')).resolve().anchor
+        self.json.write_text(json.dumps(self.payload))
+        result = subprocess.run([sys.executable, '-B', str(test_relay.CLI), '--repo', str(self.repo),
+                                 'validate', str(self.json)], cwd=anchor, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['head'], self.payload['head'])
+
     @unittest.skipIf(os.name == 'nt', 'POSIX executable sentinel; Windows is covered by the git.exe probe')
     def test_committed_git_in_checkout_never_runs(self):
         from test_relay import commit
