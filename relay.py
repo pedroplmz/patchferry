@@ -255,7 +255,7 @@ def run(a):
 
 def main():
     parser=argparse.ArgumentParser(prog="patchferry", description=__doc__)
-    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.1.1")
     parser.add_argument("--db", help="path to a local SQLite queue, outside the checkout")
     parser.add_argument("--repo", default=".", help="checkout root (default: current directory)")
     sub=parser.add_subparsers(dest="op",required=True)
