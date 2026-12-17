@@ -1,5 +1,7 @@
 name: Publish to PyPI
 # Runs only for a version tag. Uploads with PyPI Trusted Publishing (OIDC): no stored token.
+# Upload happens only if the built files are byte-identical to the reviewed digests committed in
+# .github/release-digests/<tag>.sha256, which are recorded from an independent build before tagging.
 on:
   push:
     tags: ['v*']
@@ -22,6 +24,11 @@ jobs:
       - name: Tag must match the version in relay.py
         run: |
           test "$(ls dist/*.whl)" = "dist/patchferry-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+      - name: Built files must equal the reviewed digests
+        run: |
+          sha256sum dist/*
+          test "$(ls dist | wc -l)" -eq "$(wc -l < .github/release-digests/${GITHUB_REF_NAME}.sha256)"
+          (cd dist && sha256sum --check --strict ../.github/release-digests/${GITHUB_REF_NAME}.sha256)
       - name: Unit tests, then a full hand-off with the installed wheel
         run: |
           python -B -m unittest
@@ -67,8 +74,16 @@ jobs:
     permissions:
       id-token: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release-digests
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: dist
           path: dist/
+      - name: Re-check the exact files about to be uploaded
+        run: |
+          test "$(ls dist | wc -l)" -eq "$(wc -l < .github/release-digests/${GITHUB_REF_NAME}.sha256)"
+          (cd dist && sha256sum --check --strict ../.github/release-digests/${GITHUB_REF_NAME}.sha256)
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
