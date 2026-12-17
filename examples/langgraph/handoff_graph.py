@@ -12,8 +12,8 @@ PatchFerry calls at the boundaries.
     python -m pip install langgraph
     python examples/langgraph/handoff_graph.py
 
-Set PATCHFERRY to the command that runs the CLI (default: this checkout's
-relay.py with the current interpreter), for example PATCHFERRY=patchferry.
+Set PATCHFERRY to the command that runs the CLI, for example PATCHFERRY=patchferry after
+`pip install patchferry` (default: this checkout's relay.py with the current interpreter).
 """
 import json
 import os

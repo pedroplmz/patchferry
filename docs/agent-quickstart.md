@@ -4,7 +4,14 @@
 
 This page is for a coding agent (Claude Code, Codex, Cursor, Aider, a LangGraph node) or the developer configuring one. It covers the two moments PatchFerry is for: stopping before the work is done, and picking up work someone else stopped.
 
-PatchFerry 0.1 runs from source. You need Python 3.12+, Git 2.43+ and a copy of `relay.py` from a [release](https://github.com/pedroplmz/patchferry/releases). There are no dependencies to install. Below, `patchferry` means `python /path/to/relay.py`.
+You need Python 3.12+ and Git 2.43+. PatchFerry has no dependencies.
+
+```console
+python -m pip install patchferry      # or: pipx install patchferry
+patchferry --version
+```
+
+Without installing, `python relay.py` from a [release](https://github.com/pedroplmz/patchferry/releases) works the same way.
 
 ## Before you start: one clean feature branch
 
