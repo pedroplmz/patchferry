@@ -11,6 +11,12 @@ import test_relay
 
 from test_relay import git
 
+# Some sandboxes put a wrapper named git first on PATH that never runs repository-configured
+# programs (Claude Code's cloud sandbox does). There the controls below cannot fire, so the
+# matching "never runs" checks would pass without proving anything. Skip them instead of failing.
+NO_PROGRAMS = ('control did not fire: this Git does not run repository-configured programs, '
+               'so this check proves nothing here. Run with the real Git first on PATH.')
+
 
 class Hardening(unittest.TestCase):
     setUp = test_relay.Fixture.setUp
@@ -46,7 +52,8 @@ class Hardening(unittest.TestCase):
         # Control: plain `git status` runs the armed clean filter, so the sentinel is meaningful.
         sentinel = self.arm_filter_sentinel('filter.probe.clean')
         git(self.repo, 'status', '--porcelain')
-        self.assertTrue(sentinel.exists())
+        if not sentinel.exists():
+            self.skipTest(NO_PROGRAMS)
 
     def test_filter_is_rejected_before_any_filter_runs(self):
         sentinel = self.arm_filter_sentinel('filter.probe.clean')
@@ -94,7 +101,8 @@ class Hardening(unittest.TestCase):
         head = git(self.repo, 'hash-object', '-t', 'commit', '-w', str(signature_file))
         git(self.repo, 'update-ref', 'refs/heads/relay-demo', head)
         git(self.repo, 'log', '-1', '--format=%H', head)
-        self.assertTrue(sentinel.exists(), 'control: plain git log runs gpg.program')
+        if not sentinel.exists():
+            self.skipTest(NO_PROGRAMS)
         sentinel.unlink()
         self.call('validate', checkpoint=dict(self.payload, head=head))
         self.assertFalse(sentinel.exists())
