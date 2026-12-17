@@ -32,11 +32,43 @@ def safe_path(s):
 def beneath(path, scope):
     return safe_path(path) and path.startswith(scope + "/")
 
+def _canonical(path):
+    return os.path.normcase(os.path.realpath(path))
+
+def _within(path, root):
+    path, root = _canonical(path), _canonical(root)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+def find_git(checkout=None, cwd=None):
+    # Resolve Git from absolute PATH entries, following links. A bare "git" would let
+    # Windows run git.exe from the current directory, and an empty or relative PATH
+    # entry would do the same on POSIX. Skip anything inside the checkout, and the
+    # current directory itself (not its subdirectories, which may hold the real Git,
+    # e.g. ~/.local/bin run from ~, or anything run from /). PATH and the Git install
+    # are otherwise trusted (see SECURITY.md).
+    names = ["git"]
+    if os.name == "nt":
+        names = ["git.exe", "git.com"]
+    here = _canonical(cwd) if cwd else None
+    def untrusted(path):
+        return (checkout and _within(path, checkout)) or (here and _canonical(path) == here)
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry or not os.path.isabs(entry) or untrusted(entry):
+            continue
+        for name in names:
+            candidate = os.path.join(entry, name)
+            if (os.path.isfile(candidate) and os.access(candidate, os.X_OK)
+                    and not untrusted(candidate)
+                    and not untrusted(os.path.dirname(os.path.realpath(candidate)))):
+                return candidate
+    raise ValueError("Git not found in a trusted absolute PATH entry")
+
 def git(repo, *args):
+    exe = find_git(repo, os.getcwd())
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0",
                GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
-    return subprocess.check_output(["git", "--no-pager", "-c", "core.fsmonitor=false",
+    return subprocess.check_output([exe, "--no-pager", "-c", "core.fsmonitor=false",
                                     "-c", "core.ignoreStat=false", "-c", "core.filemode=true",
                                     "-c", "log.showSignature=false",
                                     "-C", str(repo), *args], stderr=subprocess.DEVNULL,
@@ -228,7 +260,7 @@ def run(a):
 
 def main():
     parser=argparse.ArgumentParser(prog="patchferry", description=__doc__)
-    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.1.1")
     parser.add_argument("--db", help="path to a local SQLite queue, outside the checkout")
     parser.add_argument("--repo", default=".", help="checkout root (default: current directory)")
     sub=parser.add_subparsers(dest="op",required=True)
