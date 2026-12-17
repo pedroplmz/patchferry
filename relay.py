@@ -90,8 +90,13 @@ def read_checkpoint(path):
         raise ValueError("malformed checkpoint JSON") from exc
 
 def validate(cp, repo):
-    need(type(cp) is dict and cp.keys() == FIELDS and type(cp["version"]) is int
-         and cp["version"] == 1, "invalid checkpoint fields or version")
+    need(type(cp) is dict, "invalid checkpoint fields or version")
+    missing, extra = sorted(FIELDS - cp.keys()), sorted(cp.keys() - FIELDS)
+    need(not (missing or extra), "invalid checkpoint fields: " + "; ".join(
+         f"{label} {', '.join(keys)}" for label, keys in
+         (("missing", missing), ("unexpected", extra)) if keys))
+    need(type(cp["version"]) is int and cp["version"] == 1,
+         "invalid checkpoint fields or version")
     need(token(cp["task"]) and token(cp["owner"]), "invalid task or owner")
     need(safe_path(cp["branch"]) and cp["branch"].lower() not in {"main","master","head"},
          "invalid or protected branch")
