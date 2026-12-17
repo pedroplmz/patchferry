@@ -34,7 +34,7 @@ CI runs the tests, demo and benchmark on Linux, Windows and macOS, Python 3.12 t
 
 ## Review
 
-A human maintainer reads every pull request. We aim to reply to new issues and PRs within 48 hours.
+A human maintainer reviews every pull request before it merges, and aims to respond to new issues and PRs within a few days.
 
 Coding-agent help is fine, but you are the author: you have read the diff, run the tests, and can answer review questions. Bulk or unsolicited agent-generated PRs (formatting sweeps, speculative refactors, many near-identical PRs) are closed without review.
 
