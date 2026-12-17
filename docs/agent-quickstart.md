@@ -69,8 +69,10 @@ When you have committed progress, copy the checkpoint, set `owner` to yourself, 
 
 ```console
 patchferry --repo ../receiver --db ../handoff/queue.sqlite save   fix-negative-totals codex 3 ../handoff/progress.json
-patchferry --repo ../receiver --db ../handoff/queue.sqlite finish fix-negative-totals codex 3 ../handoff/done.json
+patchferry --repo ../receiver --db ../handoff/queue.sqlite finish fix-negative-totals codex 4 ../handoff/done.json
 ```
+
+Each write returns the next generation: `save` here returns 4, so `finish` uses 4. If you skip `save`, finish with 3.
 
 `finish` needs empty `pending` and `blockers`, `next: null`, and every required test `pass`. Task, base, branch, scope and the set of criteria cannot change between saves.
 
