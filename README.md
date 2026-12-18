@@ -57,7 +57,7 @@ Queue mutations return the new generation. `inspect`, `resume`, and `validate` a
 
 A receiving agent shouldn't trust "tests pass" just because the sender said so. `check` re-runs the checks your repository declares and compares each result with the checkpoint's claim.
 
-1. Commit `.patchferry/checks.json` on your main line, before the task's base commit. It maps criterion IDs to Python modules:
+1. Commit `.patchferry/checks.json` on a branch you control, such as `main`. It maps criterion IDs to Python modules:
 
 ```json
 {"version": 1, "checks": {"accepts-valid": {"module": "unittest", "args": ["app.test_calculator"]}}}
@@ -66,13 +66,13 @@ A receiving agent shouldn't trust "tests pass" just because the sender said so. 
 2. The receiver previews the plan, then runs it:
 
 ```console
-python relay.py --repo ./receiving-checkout check ./checkpoint.json
-python relay.py --repo ./receiving-checkout check ./checkpoint.json --run
+python relay.py --repo ./receiving-checkout check ./checkpoint.json --policy-ref main
+python relay.py --repo ./receiving-checkout check ./checkpoint.json --policy-ref main --run
 ```
 
-Each claim comes back as `verified`, `contradicted`, `unclaimed` (claimed `not_run`) or `not_declared` (no check for it). The summary line reads, for example, `1 of 2 claims verified; contradicted: accepts-valid (claimed pass, observed fail)`. Exit code 1 means at least one claim was contradicted, so hooks and CI can stop on it.
+Each claim comes back as `verified`, `contradicted`, `unclaimed` (claimed `not_run`), `not_declared` (no check for it) or `error` (timeout or too much output). The summary line reads, for example, `1 of 2 claims verified; not verified: accepts-valid (claimed pass, observed fail)`. With `--run`, exit code 0 means every pass or fail claim was reproduced. Anything else exits 1, so hooks and CI can stop on it.
 
-Commands come only from the repository at the base commit, never from the checkpoint. Running a check runs the sender's code, so read [check execution](SECURITY.md#check-execution) first.
+Commands come only from the policy ref you name, never from the checkpoint or the task branch. Running a check runs the sender's code, so read [check execution](SECURITY.md#check-execution) first.
 
 Read the [threat model](SECURITY.md) before sharing a queue. See [benchmarks and prior art](BENCHMARKS.md) for the comparison with manual handoffs and transcript-oriented tools.
 

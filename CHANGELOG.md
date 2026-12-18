@@ -1,6 +1,6 @@
 # Unreleased
 
-- New `check` command: re-runs the checks a repository declares in `.patchferry/checks.json` (read at the task's base revision) and marks each test claim in a checkpoint as verified or contradicted. Dry run by default, `--run` executes, and exit code 1 means a claim was contradicted. See [check execution](SECURITY.md#check-execution).
+- New `check` command: re-runs the checks a repository declares in `.patchferry/checks.json`, read from a policy ref the receiver names (`--policy-ref main`), and marks each test claim in a checkpoint as verified or contradicted. Dry run by default; `--run` executes. Each check runs in its own process group with a timeout and an output cap, and all checks share a total time budget. Exit code 0 only when every claim was reproduced. See [check execution](SECURITY.md#check-execution).
 
 # 0.1.1
 
