@@ -200,6 +200,9 @@ def ancestor(repo,a,b):
     except subprocess.CalledProcessError:
         raise ValueError("head must descend from the checkpoint base") from None
 
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
 DEFAULT_BASES = ("refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master",
                  "refs/remotes/origin/main", "refs/remotes/origin/master")
 
@@ -260,14 +263,11 @@ def draft(a):
               blockers=a.blocker)
     return validate(cp, repo)
 
-def now():
-    return datetime.now(timezone.utc).isoformat()
-
 def run(a):
-    if a.op == "validate":
-        return validate(read_checkpoint(a.checkpoint),a.repo)
     if a.op == "draft":
         return draft(a)
+    if a.op == "validate":
+        return validate(read_checkpoint(a.checkpoint),a.repo)
     if a.op == "init":
         cp = validate(read_checkpoint(a.checkpoint),a.repo)
         need(cp["pending"],"initial checkpoint requires pending work")
