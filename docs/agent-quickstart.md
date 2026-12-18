@@ -22,7 +22,18 @@ Without installing, `python relay.py` from a [release](https://github.com/pedrop
 ## When you have to stop
 
 1. Commit what you have, even if tests fail.
-2. Write a checkpoint. Use full 40-character commit IDs from `git rev-parse`.
+2. Write a checkpoint. The quickest way is `draft`, which reads the branch, head, base and scope from Git, so you only state the criteria and the next step:
+
+```console
+patchferry --repo . draft --task fix-negative-totals --owner claude \
+  --done accepts-valid --result accepts-valid=pass \
+  --pending rejects-negative --result rejects-negative=fail \
+  --next-test app/test_calculator.py > ../handoff/checkpoint.json
+```
+
+`base` defaults to the merge base with `origin/HEAD`, `main` or `master`; pass `--base <commit>` otherwise. `scope` defaults to the deepest directory every commit since `base` stays in; pass `--scope` if your changes start at the repository root. Every completed criterion needs a `--result`: `draft` never records a pass you didn't observe. It prints only checkpoints that `validate` accepts, so commit first and keep `git status` empty.
+
+To write it by hand instead, use full 40-character commit IDs from `git rev-parse`:
 
 ```json
 {
