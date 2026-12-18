@@ -1,3 +1,7 @@
+# Unreleased
+
+- New `check` command: re-runs the checks a repository declares in `.patchferry/checks.json`, read from a policy ref the receiver names (`--policy-ref main`), and marks each test claim in a checkpoint as verified or contradicted. Dry run by default; `--run` executes. Each check runs in its own process group with a timeout and an output cap, and all checks share a total time budget. Exit code 0 only when every claim was reproduced. See [check execution](SECURITY.md#check-execution).
+
 # 0.1.1
 
 - Security (PF-SA-002, moderate): never run a `git` executable from the checkout or current directory. PatchFerry now resolves Git only from absolute `PATH` entries outside the checkout and other than the current directory, and runs it by absolute path. The demo and benchmark use the same resolver. Upgrade if you run PatchFerry on Windows from inside a cloned repository. See [SECURITY.md](SECURITY.md#fixed-issues).
