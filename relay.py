@@ -305,17 +305,16 @@ def report(message, details=None, as_json=False):
     else:
         print(f"patchferry: {printable(message)}", file=sys.stderr)
 
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    as_json = "--errors=json" in argv or any(
-        a == "--errors" and b == "json" for a, b in zip(argv, argv[1:]))
-    Parser.json_errors = as_json
+def main():
+    as_json = Parser.json_errors = "--errors=json" in sys.argv or any(
+        a == "--errors" and b == "json" for a, b in zip(sys.argv, sys.argv[1:]))
     parser=Parser(prog="patchferry", description=__doc__)
     parser.add_argument("--version", action="version", version="%(prog)s 0.1.1")
     parser.add_argument("--db", help="path to a local SQLite queue, outside the checkout")
     parser.add_argument("--repo", default=".", help="checkout root (default: current directory)")
     parser.add_argument("--errors", choices=("text","json"), default="text",
                         help="error format on stderr: text (default) or one JSON object per error")
+
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("validate").add_argument("checkpoint")
     sub.add_parser("inspect").add_argument("task")
@@ -330,7 +329,7 @@ def main(argv=None):
         p.add_argument("generation",type=int)
         if op in ("save","finish"):
             p.add_argument("checkpoint")
-    a=parser.parse_args(argv)
+    a=parser.parse_args()
     if a.op != "validate" and a.db is None:
         parser.error("--db is required for queue operations")
     try:
