@@ -53,6 +53,8 @@ Queue mutations return the new generation. `inspect`, `resume`, and `validate` a
 - SQLite compares owner and generation inside the write transaction. Competing claims produce one winner, and an uncommitted write rolls back when its process exits.
 - Test outcomes are reports supplied by the sender or receiver. The CLI inspects Git and prints JSON. It never runs your tests or checkpoint text, and it runs Git only with the controls listed in the [threat model](SECURITY.md#git-invocation-controls). It does not make an untrusted checkout safe to validate.
 
+Coding agents can call every command as a tool through the [MCP server](docs/mcp.md) (`patchferry-mcp`).
+
 Read the [threat model](SECURITY.md) before sharing a queue. See [benchmarks and prior art](BENCHMARKS.md) for the comparison with manual handoffs and transcript-oriented tools.
 
 ## Develop
