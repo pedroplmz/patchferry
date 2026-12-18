@@ -22,6 +22,10 @@ PatchFerry runs Git by absolute path. Before every call it resolves Git from `PA
 
 This table covers the program-spawning settings found in review and tested with sentinel scripts. It is not a sandbox, and it does not make an untrusted checkout safe to validate.
 
+## MCP server
+
+`patchferry-mcp` (`src/patchferry/mcp_server.py`) is a local stdio adapter. For each tool call it checks argument names and types, refuses any string that starts with `-` or contains a NUL, and runs `relay.py` with an argument list (no shell) and `--errors json`. Options are passed as `--name=value`. An inline checkpoint is written to a new private temporary directory, which is removed after the call. The server has no network listener and adds no checks of its own; everything above applies unchanged.
+
 ## Fixed issues
 
 - **0.1.1, PF-SA-001 (low):** in 0.1.0, a checkout whose own `.git/config` set `log.showSignature=true` and a signing program (such as `gpg.program`) made `validate` run that program when history contained a signed commit. `git clone` does not copy `.git/config`, so exposure needed a checkout or archive prepared by someone else. 0.1.1 forces `log.showSignature=false` on every Git call and passes `--no-show-signature` to the history call. Regression tests prove a configured signing program never runs on signed or unsigned history, and that validation leaves repository configuration unchanged.
