@@ -1,5 +1,6 @@
 """PatchFerry validates Git checkpoints and coordinates local task ownership."""
 import argparse
+import hashlib
 from contextlib import closing
 from datetime import datetime, timezone
 import json
@@ -177,12 +178,100 @@ def ancestor(repo,a,b):
     except subprocess.CalledProcessError:
         raise ValueError("head must descend from the checkpoint base") from None
 
+CHECKS_FILE = ".patchferry/checks.json"
+MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", re.ASCII)
+
+def read_checks(repo, base):
+    # Commands come only from the repository at the task's base revision. The sender
+    # controls head and the checkpoint text, so neither can add or change a command.
+    try:
+        raw = git(repo, "show", f"{base}:{CHECKS_FILE}")
+    except subprocess.CalledProcessError:
+        return {}
+    need(len(raw.encode("utf-8")) <= LIMIT, "oversize checks file")
+    try:
+        spec = json.loads(raw, object_pairs_hook=unique)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("malformed checks file") from exc
+    need(type(spec) is dict and spec.keys() == {"version", "checks"} and spec["version"] == 1
+         and type(spec["checks"]) is dict and len(spec["checks"]) <= 100, "invalid checks file")
+    checks = {}
+    for cid, entry in spec["checks"].items():
+        need(token(cid) and type(entry) is dict and entry.keys() <= {"module", "args"}
+             and type(entry.get("module")) is str and MODULE.fullmatch(entry["module"])
+             and len(entry["module"]) <= 200, f"invalid check {cid!r}")
+        args = entry.get("args", [])
+        need(type(args) is list and len(args) <= 50 and all(
+             type(x) is str and 0 < len(x) <= 512 and "\0" not in x for x in args),
+             f"invalid check {cid!r}")
+        checks[cid] = [entry["module"], *args]
+    return checks
+
+def check_env():
+    keep = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PYTHONHASHSEED="0")
+    return env
+
+def check(cp, repo, execute, timeout):
+    checks = read_checks(repo, cp["base"])
+    results, contradicted = [], []
+    for cid, claimed in sorted(cp["tests"].items()):
+        entry = dict(criterion=cid, claimed=claimed)
+        if cid not in checks:
+            results.append(dict(entry, verdict="not_declared"))
+            continue
+        argv = [sys.executable, "-B", "-m", *checks[cid]]
+        entry["argv"] = argv
+        if not execute:
+            results.append(dict(entry, verdict="planned"))
+            continue
+        started = datetime.now(timezone.utc)
+        try:
+            done = subprocess.run(argv, cwd=repo, env=check_env(), capture_output=True,
+                                  stdin=subprocess.DEVNULL, timeout=timeout)
+            output = done.stdout + done.stderr
+            observed = "pass" if done.returncode == 0 else "fail"
+            entry.update(exit_code=done.returncode)
+        except subprocess.TimeoutExpired as exc:
+            output = (exc.stdout or b"") + (exc.stderr or b"")
+            observed = "timeout"
+        entry.update(observed=observed,
+                     seconds=round((datetime.now(timezone.utc) - started).total_seconds(), 3),
+                     output_sha256=hashlib.sha256(output).hexdigest(),
+                     output_tail=output[-1000:].decode("utf-8", "replace"))
+        if claimed == "not_run":
+            entry["verdict"] = "unclaimed"
+        elif claimed == observed:
+            entry["verdict"] = "verified"
+        else:
+            entry["verdict"] = "contradicted"
+            contradicted.append(f"{cid} (claimed {claimed}, observed {observed})")
+        results.append(entry)
+    claims = [r for r in results if r["claimed"] != "not_run"]
+    verified = sum(r["verdict"] == "verified" for r in claims)
+    if not checks:
+        summary = f"no checks declared in {CHECKS_FILE} at base; nothing re-checked"
+    elif not execute:
+        summary = f"dry run: {sum(r['verdict'] == 'planned' for r in results)} checks planned; pass --run to execute"
+    else:
+        summary = f"{verified} of {len(claims)} claims verified"
+        if contradicted:
+            summary += "; contradicted: " + ", ".join(contradicted)
+    tree_clean = not git(repo, "status", "--porcelain=v1", "--untracked-files=all")
+    return dict(task=cp["task"], head=cp["head"], executed=execute, checks_file=CHECKS_FILE,
+                checks_revision=cp["base"], results=results, summary=summary,
+                contradicted=len(contradicted), tree_clean_after=tree_clean)
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
 def run(a):
     if a.op == "validate":
         return validate(read_checkpoint(a.checkpoint),a.repo)
+    if a.op == "check":
+        need(0 < a.timeout <= 600, "timeout must be 1 to 600 seconds")
+        return check(validate(read_checkpoint(a.checkpoint),a.repo), a.repo, a.run, a.timeout)
     if a.op == "init":
         cp = validate(read_checkpoint(a.checkpoint),a.repo)
         need(cp["pending"],"initial checkpoint requires pending work")
@@ -265,6 +354,10 @@ def main():
     parser.add_argument("--repo", default=".", help="checkout root (default: current directory)")
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("validate").add_argument("checkpoint")
+    p=sub.add_parser("check", help="re-run the repository's declared checks and compare them with the checkpoint's claims")
+    p.add_argument("checkpoint")
+    p.add_argument("--run", action="store_true", help="execute the checks (default: show the plan only)")
+    p.add_argument("--timeout", type=int, default=120, help="seconds per check (1-600, default 120)")
     sub.add_parser("inspect").add_argument("task")
     p=sub.add_parser("init")
     p.add_argument("checkpoint")
@@ -278,14 +371,15 @@ def main():
         if op in ("save","finish"):
             p.add_argument("checkpoint")
     a=parser.parse_args()
-    if a.op != "validate" and a.db is None:
+    if a.op not in ("validate", "check") and a.db is None:
         parser.error("--db is required for queue operations")
     try:
-        print(json.dumps(run(a),sort_keys=True))
+        result = run(a)
+        print(json.dumps(result,sort_keys=True))
     except (ValueError,OSError,sqlite3.Error,subprocess.SubprocessError) as exc:
         print(f"patchferry: {exc}",file=sys.stderr)
         return 2
-    return 0
+    return 1 if a.op == "check" and result["contradicted"] else 0
 
 if __name__=="__main__":
     sys.exit(main())

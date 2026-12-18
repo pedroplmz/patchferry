@@ -21,6 +21,15 @@ PatchFerry runs Git by absolute path. Before every call it resolves Git from `PA
 
 This table covers the program-spawning settings found in review and tested with sentinel scripts. It is not a sandbox, and it does not make an untrusted checkout safe to validate.
 
+## Check execution
+
+`check` without `--run` only reads Git. `check --run` executes code, so it is opt-in twice: the repository must commit `.patchferry/checks.json`, and the receiver must pass `--run` after reading the plan.
+
+- **Where commands come from.** Only `.patchferry/checks.json` at the task's base revision, read with `git show`. The checkpoint can name criterion IDs, but it can't add or change a command. Paths in a task's scope can't start with a dot, so the sender's commits can't touch `.patchferry/` either. Reading at base is defense in depth on top of that.
+- **What a command can be.** A Python module and string arguments, run as `python -B -m <module> <args>` with the interpreter that runs PatchFerry, without a shell and without resolving any program from `PATH`. Module names must be dotted identifiers. Up to 100 checks and 50 arguments each.
+- **How it runs.** It runs in the receiving checkout, after `validate` passes. The environment keeps only `PATH`, temp and locale variables, plus `PYTHONDONTWRITEBYTECODE=1`, `PYTHONNOUSERSITE=1` and a fixed hash seed. Standard input is closed, each check has a timeout (default 120 s, at most 600 s), and its output is captured with a SHA-256 digest. A timeout counts as a failure, never as a pass. The report says whether the checkout was still clean afterwards.
+- **What it doesn't protect against.** The module imports the sender's code at the checkpoint head, so `--run` executes that code with your user's permissions. That is the same as running the tests yourself. Run it only in a checkout you would run tests in, and use a container or VM for senders you don't trust.
+
 ## Fixed issues
 
 - **0.1.1, PF-SA-001 (low):** in 0.1.0, a checkout whose own `.git/config` set `log.showSignature=true` and a signing program (such as `gpg.program`) made `validate` run that program when history contained a signed commit. `git clone` does not copy `.git/config`, so exposure needed a checkout or archive prepared by someone else. 0.1.1 forces `log.showSignature=false` on every Git call and passes `--no-show-signature` to the history call. Regression tests prove a configured signing program never runs on signed or unsigned history, and that validation leaves repository configuration unchanged.
