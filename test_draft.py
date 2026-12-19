@@ -10,6 +10,8 @@ class Draft(unittest.TestCase):
     setUp = test_relay.Fixture.setUp
     call = test_relay.Fixture.call
     argv = test_relay.Fixture.argv
+    interrupted = test_relay.Fixture.interrupted
+    setup_queue = test_relay.Fixture.setup_queue
 
     INTENT = ("--task", "sample-task", "--owner", "a", "--done", "unit", "--result", "unit=pass",
               "--pending", "regression", "--next-edit", "app/core.py")
@@ -79,6 +81,20 @@ class Draft(unittest.TestCase):
         (self.repo / "app/core.py").write_text("dirty\n")
         self.assertIn("dirty checkout",
                       self.draft("--base", self.payload["base"], *self.INTENT, ok=False))
+
+    def test_receiver_takes_base_and_scope_from_the_queue(self):
+        # A receiver's clone can point origin/HEAD at the feature branch, so the merge base
+        # with the default branch is the sender's head. The queue knows the task's base.
+        self.interrupted()
+        self.call("claim", "sample-task", "b", 2)
+        git(self.repo, "branch", "main", self.payload["head"])
+        commit(self.repo, "app/core.py", "x = 2\n")
+        cp = self.draft("--task", "sample-task", "--owner", "b", "--done", "unit",
+                        "--done", "regression", "--result", "unit=pass",
+                        "--result", "regression=pass")
+        self.assertEqual((cp["base"], cp["scope"]), (self.payload["base"], "app"))
+        self.assertEqual(self.call("finish", "sample-task", "b", 3, checkpoint=cp)["status"],
+                         "done")
 
     def test_needs_no_queue(self):
         cp = self.draft("--base", self.payload["base"], *self.INTENT)

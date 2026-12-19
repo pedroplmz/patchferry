@@ -224,17 +224,34 @@ def default_base(repo):
             continue
     raise ValueError("no base found; pass --base")
 
+def recorded(db, task):
+    # Base and scope are fixed once a task is in the queue, so a receiver's draft takes them
+    # from there rather than from its clone's idea of the default branch.
+    if not db or not Path(db).is_file():
+        return {}
+    uri = Path(db).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, timeout=5, uri=True)) as c:
+        try:
+            row = c.execute("SELECT checkpoint FROM tasks WHERE task=?", (task,)).fetchone()
+        except sqlite3.OperationalError:
+            return {}
+    return json.loads(row[0]) if row else {}
+
 def draft(a):
     # Git supplies branch, head, base and scope; the caller supplies only intent. The result
     # goes through validate, so a draft is never something validate would refuse.
     repo = a.repo
+    known = recorded(a.db, a.task)
     try:
         branch = git(repo, "symbolic-ref", "--short", "HEAD").strip()
     except subprocess.CalledProcessError:
         raise ValueError("detached HEAD; check out the feature branch") from None
     head = git(repo, "rev-parse", "HEAD").strip()
-    base = commit_id(repo, a.base) if a.base is not None else default_base(repo)
-    scope = a.scope
+    if a.base is not None:
+        base = commit_id(repo, a.base)
+    else:
+        base = known.get("base") or default_base(repo)
+    scope = a.scope if a.scope is not None else known.get("scope")
     if scope is None:
         touched = [p.split("/")[:-1] for p in git(repo, "log", "--no-show-signature", "--format=",
                    "--name-only", "-z", "--no-renames", "--no-ext-diff", f"{base}..{head}").split("\0") if p]
@@ -383,8 +400,8 @@ def main():
     p=sub.add_parser("draft", help="print a checkpoint filled in from Git (branch, head, base, scope)")
     p.add_argument("--task", required=True)
     p.add_argument("--owner", required=True)
-    p.add_argument("--base", help="commit before the first change (default: merge base with main)")
-    p.add_argument("--scope", help="directory every change is in (default: inferred from the commits)")
+    p.add_argument("--base", help="commit before the first change (default: the queued task's base, else the merge base with main)")
+    p.add_argument("--scope", help="directory every change is in (default: the queued task's scope, else inferred from the commits)")
     p.add_argument("--done", action="append", default=[], metavar="ID", help="completed criterion")
     p.add_argument("--pending", action="append", default=[], metavar="ID", help="pending criterion")
     p.add_argument("--result", action="append", default=[], metavar="ID=STATUS",
