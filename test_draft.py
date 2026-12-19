@@ -71,11 +71,13 @@ class Draft(unittest.TestCase):
                 self.assertIn("invalid base revision",
                               self.draft(f"--base={base}", *self.INTENT, ok=False))
 
-    def test_scope_cannot_be_inferred_from_root_files(self):
-        head = commit(self.repo, "README.md", "x\n")
+    def test_changes_across_top_level_directories_give_root_scope(self):
+        commit(self.repo, "README.md", "x\n")
+        self.assertEqual(self.draft("--base", self.payload["base"], *self.INTENT)["scope"], ".")
+
+    def test_scope_cannot_be_inferred_without_commits(self):
         self.assertIn("cannot infer scope; pass --scope",
-                      self.draft("--base", self.payload["base"], *self.INTENT, ok=False))
-        self.assertEqual(head, git(self.repo, "rev-parse", "HEAD"))
+                      self.draft("--base", self.payload["head"], *self.INTENT, ok=False))
 
     def test_dirty_checkout_is_refused_like_validate(self):
         (self.repo / "app/core.py").write_text("dirty\n")

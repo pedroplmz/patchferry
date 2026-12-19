@@ -11,6 +11,8 @@ import subprocess
 import sys
 
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
+# Path segments may also start with "_" (__init__.py, __tests__), never with "." or "-".
+SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", re.ASCII)
 SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", re.ASCII)
 FIELDS = set("version task owner branch base head scope completed tests pending next blockers".split())
 LIMIT = 32768
@@ -45,12 +47,14 @@ def token(s):
 
 def safe_path(s):
     return type(s) is str and 0 < len(s) <= 240 and all(
-        token(p) and not p.endswith(".") and not WINDOWS_DEVICE.fullmatch(p)
+        SEGMENT.fullmatch(p) and ".." not in p and not p.endswith(".") and not WINDOWS_DEVICE.fullmatch(p)
         and p.lower() not in {"git", "env", "credentials", "secrets"}
         for p in s.split("/"))
 
+ROOT = "."  # scope for a task whose changes span top-level directories
+
 def beneath(path, scope):
-    return safe_path(path) and path.startswith(scope + "/")
+    return safe_path(path) and (scope == ROOT or path.startswith(scope + "/"))
 
 def _canonical(path):
     return os.path.normcase(os.path.realpath(path))
@@ -116,7 +120,7 @@ def validate(cp, repo):
     need(safe_path(cp["branch"]) and cp["branch"].lower() not in {"main","master","head"},
          "invalid or protected branch")
     scope = cp["scope"]
-    need(safe_path(scope), "invalid scope")
+    need(scope == ROOT or safe_path(scope), "invalid scope")
     for key in ("completed","pending","blockers"):
         seq = cp[key]
         need(type(seq) is list and len(seq) <= 100 and all(token(x) for x in seq)
@@ -260,8 +264,8 @@ def draft(a):
             if len(set(parts)) > 1:
                 break
             common.append(parts[0])
-        need(touched and common, "cannot infer scope; pass --scope")
-        scope = "/".join(common)
+        need(touched, "cannot infer scope; pass --scope")
+        scope = "/".join(common) or ROOT
     criteria = a.done + a.pending
     tests = dict.fromkeys(criteria, "not_run")
     for item in a.result:
@@ -337,12 +341,12 @@ def run(a):
             elif a.op == "resume":
                 verified = validate(cp,a.repo)
                 nxt = verified["next"]
-                argv = [sys.executable, nxt["path"]] if nxt and nxt["kind"] == "test" else None
+                argv = [sys.executable, "-B", nxt["path"]] if nxt and nxt["kind"] == "test" else None
                 return dict(verified,generation=gen,status=status,checkpointed_at=updated,next_argv=argv)
             else:
                 replacement=validate(read_checkpoint(a.checkpoint),a.repo)
-                need(all(cp[k]==replacement[k] for k in ("task","owner","base","scope","branch")),
-                     "checkpoint policy changed")
+                changed=[k for k in ("task","owner","base","scope","branch") if cp[k]!=replacement[k]]
+                need(not changed, "checkpoint policy changed", fields=changed)
                 ancestor(a.repo,cp["head"],replacement["head"])
                 criteria = set(cp["completed"]+cp["pending"])
                 need(criteria == set(replacement["completed"]+replacement["pending"]),

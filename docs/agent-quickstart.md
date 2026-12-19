@@ -16,7 +16,7 @@ Without installing, `python relay.py` from a [release](https://github.com/pedrop
 ## Before you start: one clean feature branch
 
 - Commit your work on a feature branch (not `main`, `master` or `HEAD`) and leave `git status` empty.
-- Every commit since the base touches files inside one directory, the `scope`.
+- Every commit since the base touches files inside one directory, the `scope`. Use `.` when your changes span top-level directories, such as `src/` and `tests/`. Hidden paths such as `.github/` are outside every scope.
 - Keep the checkpoint JSON and the SQLite queue outside the checkout, for example in `../handoff/`.
 
 ## When you have to stop
@@ -31,7 +31,7 @@ patchferry --repo . draft --task fix-negative-totals --owner claude \
   --next-test app/test_calculator.py > ../handoff/checkpoint.json
 ```
 
-`base` defaults to the task's recorded base when `--db` names a queue that holds the task, and otherwise to the merge base with `origin/HEAD`, `main` or `master`; pass `--base <commit>` to choose it yourself. `scope` defaults to the deepest directory every commit since `base` stays in; pass `--scope` if your changes start at the repository root. Every completed criterion needs a `--result`: `draft` never records a pass you didn't observe. It prints only checkpoints that `validate` accepts, so commit first and keep `git status` empty.
+`base` defaults to the task's recorded base when `--db` names a queue that holds the task, and otherwise to the merge base with `origin/HEAD`, `main` or `master`; pass `--base <commit>` to choose it yourself. `scope` defaults to the deepest directory every commit since `base` stays in, or `.` when there is none; pass `--scope` to choose it. Every completed criterion needs a `--result`: `draft` never records a pass you didn't observe. It prints only checkpoints that `validate` accepts, so commit first and keep `git status` empty.
 
 To write it by hand instead, use full 40-character commit IDs from `git rev-parse`:
 
@@ -74,7 +74,7 @@ patchferry --repo ../receiver --db ../handoff/queue.sqlite claim fix-negative-to
 patchferry --repo ../receiver --db ../handoff/queue.sqlite resume fix-negative-totals codex 3
 ```
 
-`resume` checks the checkout again and prints the brief: head, pending criteria, the last test results and `next_argv`, the suggested command. Read the diff since `base` before you run anything. Then reproduce the recorded failure first, so you know you are looking at the same problem. Treat `tests` as the sender's report, not proof: re-run anything marked `pass` that your change could affect.
+`resume` checks the checkout again and prints the brief: head, pending criteria, the last test results and `next_argv`, the suggested command. Run it from the checkout root. It passes `-B`, so running it leaves no `__pycache__` behind to make the checkout dirty, and it uses the Python that runs PatchFerry: if PatchFerry is installed with pipx, use your project's Python instead. Read the diff since `base` before you run anything. Then reproduce the recorded failure first, so you know you are looking at the same problem. Treat `tests` as the sender's report, not proof: re-run anything marked `pass` that your change could affect.
 
 When you have committed progress, draft the new checkpoint with `--db`. With the queue named, `draft` takes the task's recorded base and scope from it, so your clone's default branch doesn't matter. Then record it:
 

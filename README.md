@@ -20,7 +20,7 @@ The demo creates a temporary calculator repo, records a failure, hands the task 
 
 ## Use in a project
 
-1. Commit partial work on a feature branch and leave a clean checkout. Work within one directory between the base and checkpoint commit.
+1. Commit partial work on a feature branch and leave a clean checkout. Keep the commits since the base within one directory, or use scope `.` when they span the repository's top-level directories.
 2. Run `python relay.py --repo ./worktree draft --task ... --owner ... --pending ... --next-edit ...` to fill in the branch, commits and scope from Git (see the [agent quickstart](docs/agent-quickstart.md)), or fill out [sample-checkpoint.json](sample-checkpoint.json) by hand. Use full object IDs from Git and choose concise, descriptive criterion IDs. Keep the checkpoint JSON and SQLite database outside the checkout.
 3. Initialize and interrupt as the sender. Replace paths and IDs for your project.
 
