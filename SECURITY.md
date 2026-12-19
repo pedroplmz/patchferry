@@ -13,7 +13,7 @@ PatchFerry runs Git by absolute path. Before every call it resolves Git from `PA
 | Call | Purpose | Program-spawning settings and how they are handled |
 |---|---|---|
 | `cat-file -t`, `rev-parse`, `symbolic-ref`, `merge-base --is-ancestor`, `rev-list --merges` | Revision and branch checks | None reached |
-| `draft` only: `rev-parse --verify --end-of-options <base>^{commit}`, `merge-base HEAD <default branch>` | Resolve the base for a new checkpoint (skipped when `--db` holds the task: `draft` then reads its base and scope from the queue, read-only) | None reached; a `--base` starting with `-` is refused before Git runs |
+| `draft` only: `rev-parse --verify --end-of-options <base>^{commit}`, `rev-parse --verify --symbolic-full-name --end-of-options <default branch>`, `merge-base HEAD <default branch>` | Resolve the base for a new checkpoint (skipped when `--db` holds the task: `draft` then reads its base and scope from the queue, read-only) | None reached; a `--base` starting with `-` is refused before Git runs |
 | `config --null --name-only --list` | Detect clean/process filters | Read only; any `filter.*.clean` or `filter.*.process` (any case, subsection, include or worktree config) is rejected before `status` runs |
 | `ls-files -v --stage -z` | Index flags and entries | Read only; assume-unchanged, skip-worktree, sparse and submodule entries are rejected before `status` runs |
 | `status --porcelain=v1 --untracked-files=all` | Clean checkout | Filters rejected above; `core.fsmonitor` forced off; submodules rejected above |

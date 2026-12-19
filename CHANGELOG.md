@@ -2,7 +2,9 @@
 
 - Hand-off on a typical project layout: scope `.` covers changes that span top-level directories (for example `src/` and `tests/`), and `draft` infers it. Hidden paths, such as `.github/`, are still outside every scope.
 - Paths may contain segments that start with `_`, such as `__init__.py` and `__tests__/`. A change to a Python package's `__init__.py` was refused as outside the scope.
-- `resume` suggests `python -B <test>`, so running the suggested test doesn't leave `__pycache__` files that make the next `save` or `finish` fail as a dirty checkout.
+- `resume` suggests `python -B -m unittest discover -s <dir> -p <file>`. Tests in `tests/` can import the package from the checkout root, tests that import a neighbouring module still work, a test file without a `__main__` block no longer exits 0 having run nothing, and no `__pycache__` files are left to make the next `save` or `finish` fail as a dirty checkout.
+- `draft` prints one stderr line naming what forced scope `.` (a JSON `notice` with `--errors json`).
+- `draft` without `--db` skips a default branch that is the current branch, so after `git clone --branch <feature>` it no longer takes the sender's head as the base.
 - `draft --db` takes the base and scope of a task already in the queue, so a receiver's draft no longer depends on the clone's default branch.
 - `--errors json` names the changed fields when a checkpoint's policy changes.
 

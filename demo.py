@@ -24,7 +24,7 @@ if __name__ == '__main__':
         head = commit(a,"app/core.py","def total(a, b):\n    return a + b\n")
         import sys, os
         env = dict(os.environ,PYTHONDONTWRITEBYTECODE="1")
-        command=[sys.executable,"-B","app/test_calc.py"]
+        command=[sys.executable,"-B","-m","unittest","discover","-s","app","-p","test_calc.py"]
         partial = subprocess.run(command,cwd=a,capture_output=True,text=True,env=env)
         assert partial.returncode == 1 and "test_negative" in partial.stderr
         cp = dict(self.payload,task="calculator-demo",base=unit,head=head,completed=["positive"],pending=["negative"],

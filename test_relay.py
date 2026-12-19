@@ -168,7 +168,7 @@ class Fixture(unittest.TestCase):
         cp = dict(self.payload, next={"kind": "test", "path": "app/core.py"})
         self.call("init", "--allow", "a", "--require", "unit", checkpoint=cp)
         brief = self.call("resume", "sample-task", "a", 1)
-        self.assertEqual(brief["next_argv"], [sys.executable, "-B", "app/core.py"])
+        self.assertEqual(brief["next_argv"], [sys.executable, "-B", "-m", "unittest", "discover", "-s", "app", "-p", "core.py"])
 
     def test_test_action_requires_tracked_python_file(self):
         cp=dict(self.payload,next={"kind":"test","path":"app/missing.py"})

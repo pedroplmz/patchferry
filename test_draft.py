@@ -1,5 +1,6 @@
 """`patchferry draft` fills a checkpoint from Git so only intent is written by hand."""
 import json
+import subprocess
 import unittest
 
 import test_relay
@@ -74,6 +75,35 @@ class Draft(unittest.TestCase):
     def test_changes_across_top_level_directories_give_root_scope(self):
         commit(self.repo, "README.md", "x\n")
         self.assertEqual(self.draft("--base", self.payload["base"], *self.INTENT)["scope"], ".")
+
+    def test_root_scope_names_what_forced_it(self):
+        commit(self.repo, "README.md", "x\n")
+        result = subprocess.run(self.argv("draft", "--base", self.payload["base"], *self.INTENT),
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, 'patchferry: scope "." because commits touch README.md, '
+                                        "app/; pass --scope to narrow\n")
+        result = subprocess.run([*self.argv("draft", "--base", self.payload["base"], *self.INTENT)[:2],
+                                 "--errors", "json", *self.argv("draft", "--base", self.payload["base"],
+                                 *self.INTENT)[2:]], capture_output=True, text=True)
+        self.assertIn("README.md", json.loads(result.stderr)["notice"])
+
+    def test_no_notice_for_a_narrow_scope(self):
+        result = subprocess.run(self.argv("draft", "--base", self.payload["base"], *self.INTENT),
+                                capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_receiver_clone_without_queue_skips_its_own_branch_as_base(self):
+        # `git clone --branch relay-demo` makes origin/HEAD name relay-demo itself.
+        git(self.repo, "branch", "main", self.payload["base"])
+        clone = self.root / "clone"
+        git(self.root, "clone", "-q", "--no-local", "-c", "core.autocrlf=false",
+            "--branch", "relay-demo", str(self.repo), str(clone))
+        git(clone, "config", "user.name", "Synthetic")
+        git(clone, "config", "user.email", "synthetic@example.invalid")
+        commit(clone, "app/core.py", "x = 2\n")
+        self.repo = clone
+        self.assertEqual(self.draft(*self.INTENT)["base"], self.payload["base"])
 
     def test_scope_cannot_be_inferred_without_commits(self):
         self.assertIn("cannot infer scope; pass --scope",

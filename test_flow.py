@@ -22,9 +22,6 @@ class Total(unittest.TestCase):
     def test_rejects_negative(self):
         with self.assertRaises(ValueError):
             total([1, -2])
-
-if __name__ == "__main__":
-    unittest.main()
 """
 
 
@@ -35,8 +32,8 @@ class Flow(unittest.TestCase):
 
     def run_next(self, argv):
         # As an agent would: from the checkout root, with Python writing bytecode as usual.
-        env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
-        env["PYTHONPATH"] = "."
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPATH")}
         return subprocess.run(argv, cwd=self.repo, capture_output=True, text=True, env=env)
 
     def test_claude_to_codex_on_a_package_plus_tests_layout(self):

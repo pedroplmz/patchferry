@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import sqlite3
@@ -219,14 +220,21 @@ def commit_id(repo, rev):
     except subprocess.CalledProcessError:
         raise ValueError("invalid base revision") from None
 
-def default_base(repo):
+def default_base(repo, branch):
+    # After `git clone --branch <feature>`, origin/HEAD names the feature branch itself, and
+    # the merge base with it is the sender's head. Skip any candidate that is this branch.
+    own = {f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"}
     for ref in DEFAULT_BASES:
         try:
+            name = git(repo, "rev-parse", "--verify", "--quiet", "--symbolic-full-name",
+                       "--end-of-options", ref).strip()
+            if name in own:
+                continue
             git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
             return git(repo, "merge-base", "HEAD", ref).strip()
         except subprocess.CalledProcessError:
             continue
-    raise ValueError("no base found; pass --base")
+    raise ValueError("no base found; pass --base, or --db for a task in the queue")
 
 def recorded(db, task):
     # Base and scope are fixed once a task is in the queue, so a receiver's draft takes them
@@ -254,18 +262,24 @@ def draft(a):
     if a.base is not None:
         base = commit_id(repo, a.base)
     else:
-        base = known.get("base") or default_base(repo)
+        base = known.get("base") or default_base(repo, branch)
     scope = a.scope if a.scope is not None else known.get("scope")
+    notice = None
     if scope is None:
-        touched = [p.split("/")[:-1] for p in git(repo, "log", "--no-show-signature", "--format=",
-                   "--name-only", "-z", "--no-renames", "--no-ext-diff", f"{base}..{head}").split("\0") if p]
+        paths = [p for p in git(repo, "log", "--no-show-signature", "--format=", "--name-only",
+                 "-z", "--no-renames", "--no-ext-diff", f"{base}..{head}").split("\0") if p]
         common = []
-        for parts in zip(*touched):
+        for parts in zip(*(p.split("/")[:-1] for p in paths)):
             if len(set(parts)) > 1:
                 break
             common.append(parts[0])
-        need(touched, "cannot infer scope; pass --scope")
+        need(paths, "cannot infer scope; pass --scope")
         scope = "/".join(common) or ROOT
+        if scope == ROOT:
+            # Scope is fixed at init, so say what widened it while the sender can still narrow it.
+            top = sorted({p.split("/")[0] + ("/" if "/" in p else "") for p in paths})
+            shown = ", ".join(top[:DETAIL_ITEMS]) + (", ..." if len(top) > DETAIL_ITEMS else "")
+            notice = f'scope "." because commits touch {shown}; pass --scope to narrow'
     criteria = a.done + a.pending
     tests = dict.fromkeys(criteria, "not_run")
     for item in a.result:
@@ -282,7 +296,11 @@ def draft(a):
     cp = dict(version=1, task=a.task, owner=a.owner, branch=branch, base=base, head=head,
               scope=scope, completed=a.done, pending=a.pending, tests=tests, next=action,
               blockers=a.blocker)
-    return validate(cp, repo)
+    cp = validate(cp, repo)
+    if notice:
+        print(json.dumps({"notice": notice}) if Parser.json_errors else
+              printable(f"patchferry: {notice}"), file=sys.stderr)
+    return cp
 
 def run(a):
     if a.op == "draft":
@@ -341,7 +359,8 @@ def run(a):
             elif a.op == "resume":
                 verified = validate(cp,a.repo)
                 nxt = verified["next"]
-                argv = [sys.executable, "-B", nxt["path"]] if nxt and nxt["kind"] == "test" else None
+                argv = [sys.executable, "-B", "-m", "unittest", "discover", "-s",
+                        posixpath.dirname(nxt["path"]) or ".", "-p", posixpath.basename(nxt["path"])] if nxt and nxt["kind"] == "test" else None
                 return dict(verified,generation=gen,status=status,checkpointed_at=updated,next_argv=argv)
             else:
                 replacement=validate(read_checkpoint(a.checkpoint),a.repo)
