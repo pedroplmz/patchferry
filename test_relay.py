@@ -108,6 +108,30 @@ class Fixture(unittest.TestCase):
         self.assertIn("required",self.call("init","--allow","a","--require","regression",
                                             checkpoint=cp,ok=False))
 
+    def run_validate(self, checkpoint):
+        self.json.write_text(json.dumps(checkpoint))
+        result = subprocess.run(self.argv("validate", self.json), capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        return result.stderr
+
+    def test_missing_checkpoint_key_is_named(self):
+        cp = copy.deepcopy(self.payload)
+        del cp["next"]
+        self.assertIn("invalid checkpoint fields: missing next", self.run_validate(cp))
+
+    def test_unexpected_checkpoint_key_is_named(self):
+        cp = dict(self.payload, notes="x")
+        self.assertIn("invalid checkpoint fields: unexpected notes", self.run_validate(cp))
+
+    def test_missing_and_unexpected_checkpoint_keys_are_named(self):
+        cp = dict(self.payload, notes="x", extra=1)
+        del cp["next"], cp["owner"]
+        self.assertIn("invalid checkpoint fields: missing next, owner; unexpected extra, notes",
+                      self.run_validate(cp))
+        # A wrong version keeps the existing wording.
+        self.assertIn("invalid checkpoint fields or version",
+                      self.run_validate(dict(self.payload, version=2)))
+
     def test_stale_missing_and_dirty(self):
         cp=dict(self.payload, head="0"*40)
         self.assertIn("missing",self.call("validate",checkpoint=cp,ok=False))
