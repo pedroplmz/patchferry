@@ -1,5 +1,14 @@
 name: Verify
-on: [push, pull_request]
+on:
+  # Branches with a PR are tested by pull_request; testing their pushes too doubled the
+  # macOS jobs, which queued past the hosted-runner limit and were cancelled.
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  # A new push to a PR replaces its unfinished run instead of queueing behind it.
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:

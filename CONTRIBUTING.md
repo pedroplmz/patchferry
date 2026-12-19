@@ -32,6 +32,10 @@ To try the packaged command, `python -m pip install -e .` gives you `patchferry`
 
 CI runs the tests, demo and benchmark on Linux, Windows and macOS, Python 3.12 to 3.14, plus Git 2.43.0. A PR merges only with CI green.
 
+- On your first PR, GitHub holds CI until a maintainer approves the run. That is a GitHub default for new contributors, not a judgment of your change.
+- A job that ends "cancelled" without running any steps never got a hosted runner. That's on our side: say so in the PR and a maintainer will re-run it. You don't need to push again.
+- If two tests in `test_hardening.py` fail locally, update your branch from `main`. They used to assume your Git runs repository-configured filter and signing programs; they now skip when it doesn't.
+
 ## Review
 
 A human maintainer reviews every pull request before it merges, and aims to respond to new issues and PRs within a few days.
