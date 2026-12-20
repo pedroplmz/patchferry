@@ -1,3 +1,11 @@
+# Unreleased
+
+- Hand-off on a typical project layout: scope `.` covers changes that span top-level directories (for example `src/` and `tests/`), and `draft` infers it. Hidden paths, such as `.github/`, are still outside every scope.
+- Paths may contain segments that start with `_`, such as `__init__.py` and `__tests__/`. A change to a Python package's `__init__.py` was refused as outside the scope.
+- `resume` suggests `python -B <test>`, so running the suggested test doesn't leave `__pycache__` files that make the next `save` or `finish` fail as a dirty checkout.
+- `draft --db` takes the base and scope of a task already in the queue, so a receiver's draft no longer depends on the clone's default branch.
+- `--errors json` names the changed fields when a checkpoint's policy changes.
+
 # 0.1.1
 
 - Security (PF-SA-002, moderate): never run a `git` executable from the checkout or current directory. PatchFerry now resolves Git only from absolute `PATH` entries outside the checkout and other than the current directory, and runs it by absolute path. The demo and benchmark use the same resolver. Upgrade if you run PatchFerry on Windows from inside a cloned repository. See [SECURITY.md](SECURITY.md#fixed-issues).

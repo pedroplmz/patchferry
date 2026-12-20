@@ -148,6 +148,21 @@ class Fixture(unittest.TestCase):
         other = commit(self.repo,"outside.txt","not in scope\n")
         self.assertIn("scope",self.call("validate",ok=False,checkpoint=dict(self.payload,head=other)))
 
+    def test_root_scope_accepts_top_level_paths_but_not_hidden_ones(self):
+        top = commit(self.repo,"tests/__init__.py","")
+        cp = dict(self.payload,head=top,scope=".",next={"kind":"edit","path":"README.md"})
+        self.assertEqual(self.call("validate",checkpoint=cp)["scope"],".")
+        hidden = commit(self.repo,".github/ci.yml","x: 1\n")
+        self.assertIn("outside scope",self.call("validate",ok=False,checkpoint=dict(cp,head=hidden)))
+        for scope in ("./app", "app/.", "", "/", "_x/../app"):
+            with self.subTest(scope=scope):
+                self.assertIn("invalid scope",
+                              self.call("validate",ok=False,checkpoint=dict(cp,head=top,scope=scope)))
+        for path in (".env", "-x.py", "app/__init__/../x"):
+            with self.subTest(path=path):
+                self.assertIn("action",self.call("validate",ok=False,
+                              checkpoint=dict(cp,head=top,next={"kind":"edit","path":path})))
+
     def test_cannot_finish_with_pending_test(self):
         self.interrupted()
         self.call("claim","sample-task","b",2)
@@ -161,7 +176,7 @@ class Fixture(unittest.TestCase):
         self.call("claim","sample-task","b",2)
         cp=dict(self.payload,owner="b")
         widened=dict(cp,scope=".")
-        self.assertIn("scope",self.call("save","sample-task","b",3,ok=False,checkpoint=widened))
+        self.assertIn("policy changed",self.call("save","sample-task","b",3,ok=False,checkpoint=widened))
         dropped=dict(cp,completed=["unit"],pending=[],next=None)
         self.assertIn("criteria",self.call("finish","sample-task","b",3,ok=False,checkpoint=dropped))
         self.assertEqual(self.call("resume","sample-task","b",3)["head"],cp["head"])
@@ -177,7 +192,7 @@ class Fixture(unittest.TestCase):
         cp = dict(self.payload, next={"kind": "test", "path": "app/core.py"})
         self.call("init", "--allow", "a", "--require", "unit", checkpoint=cp)
         brief = self.call("resume", "sample-task", "a", 1)
-        self.assertEqual(brief["next_argv"], [sys.executable, "app/core.py"])
+        self.assertEqual(brief["next_argv"], [sys.executable, "-B", "app/core.py"])
 
     def test_test_action_requires_tracked_python_file(self):
         cp=dict(self.payload,next={"kind":"test","path":"app/missing.py"})
