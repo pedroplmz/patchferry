@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import sqlite3
@@ -14,26 +15,50 @@ import tempfile
 import time
 
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
+# Path segments may also start with "_" (__init__.py, __tests__), never with "." or "-".
+SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", re.ASCII)
 SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", re.ASCII)
 FIELDS = set("version task owner branch base head scope completed tests pending next blockers".split())
 LIMIT = 32768
+MESSAGE_LIMIT = 2000
+DETAIL_ITEMS = 20
 WINDOWS_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
 
-def need(condition, reason):
+class Rejected(ValueError):
+    """A refusal with a stable message and optional machine-readable details."""
+    def __init__(self, reason, details=None):
+        super().__init__(reason)
+        self.details = details or {}
+
+def need(condition, reason, **details):
     if not condition:
-        raise ValueError(reason)
+        raise Rejected(reason, details)
+
+def printable(text, limit=MESSAGE_LIMIT):
+    # Messages can carry text from checkpoints or Git. Escape anything a terminal would act on
+    # (control, format and bidi characters, line breaks) and bound the length.
+    text = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(text))
+    if len(text) > limit:
+        text = f"{text[:limit]}... ({len(text) - limit} more characters)"
+    return text
+
+def capped(items, limit=DETAIL_ITEMS):
+    items = list(items)
+    return items[:limit] + [f"and {len(items) - limit} more"] * (len(items) > limit)
 
 def token(s):
     return type(s) is str and TOKEN.fullmatch(s) and ".." not in s
 
 def safe_path(s):
     return type(s) is str and 0 < len(s) <= 240 and all(
-        token(p) and not p.endswith(".") and not WINDOWS_DEVICE.fullmatch(p)
+        SEGMENT.fullmatch(p) and ".." not in p and not p.endswith(".") and not WINDOWS_DEVICE.fullmatch(p)
         and p.lower() not in {"git", "env", "credentials", "secrets"}
         for p in s.split("/"))
 
+ROOT = "."  # scope for a task whose changes span top-level directories
+
 def beneath(path, scope):
-    return safe_path(path) and path.startswith(scope + "/")
+    return safe_path(path) and (scope == ROOT or path.startswith(scope + "/"))
 
 def _canonical(path):
     return os.path.normcase(os.path.realpath(path))
@@ -93,13 +118,18 @@ def read_checkpoint(path):
         raise ValueError("malformed checkpoint JSON") from exc
 
 def validate(cp, repo):
-    need(type(cp) is dict and cp.keys() == FIELDS and type(cp["version"]) is int
-         and cp["version"] == 1, "invalid checkpoint fields or version")
+    need(type(cp) is dict, "invalid checkpoint fields or version")
+    missing, extra = sorted(FIELDS - cp.keys()), sorted(cp.keys() - FIELDS)
+    need(not (missing or extra), "invalid checkpoint fields: " + "; ".join(
+         f"{label} {', '.join(keys)}" for label, keys in
+         (("missing", missing), ("unexpected", extra)) if keys))
+    need(type(cp["version"]) is int and cp["version"] == 1,
+         "invalid checkpoint fields or version")
     need(token(cp["task"]) and token(cp["owner"]), "invalid task or owner")
     need(safe_path(cp["branch"]) and cp["branch"].lower() not in {"main","master","head"},
          "invalid or protected branch")
     scope = cp["scope"]
-    need(safe_path(scope), "invalid scope")
+    need(scope == ROOT or safe_path(scope), "invalid scope")
     for key in ("completed","pending","blockers"):
         seq = cp[key]
         need(type(seq) is list and len(seq) <= 100 and all(token(x) for x in seq)
@@ -129,14 +159,16 @@ def validate(cp, repo):
     base, head = cp["base"], cp["head"]
     need(Path(git(repo,"rev-parse","--show-toplevel").strip()).resolve() == Path(repo).resolve(),
          "repo must be the checkout root")
-    need(git(repo,"symbolic-ref","--short","HEAD").strip() == cp["branch"],
-         "wrong checked-out branch")
-    need(git(repo,"rev-parse","HEAD").strip() == head, "stale checkpoint revision")
+    branch = git(repo,"symbolic-ref","--short","HEAD").strip()
+    need(branch == cp["branch"], "wrong checked-out branch", expected=cp["branch"], actual=branch)
+    actual = git(repo,"rev-parse","HEAD").strip()
+    need(actual == head, "stale checkpoint revision", expected=head, actual=actual)
     check_worktree(repo, action)
     ancestor(repo,base,head)
     need(not git(repo,"rev-list","--merges",f"{base}..{head}"), "merge revision not permitted")
     touched = git(repo,"log","--no-show-signature","--format=","--name-only","-z","--no-renames","--no-ext-diff",f"{base}..{head}")
-    need(all(beneath(p,scope) for p in touched.split("\0") if p), "revision changes outside scope")
+    outside = sorted({p for p in touched.split("\0") if p and not beneath(p,scope)})
+    need(not outside, "revision changes outside scope", scope=scope, paths=capped(outside))
     if action and action["kind"] == "test":
         need(git(repo,"ls-tree",head,"--",action["path"]).startswith(
             ("100644 blob ", "100755 blob ")), "test action must point to a tracked regular file")
@@ -154,7 +186,8 @@ def check_worktree(repo, action):
     entries = git(repo, "ls-files", "-v", "--stage", "-z").split("\0")
     need(all(entry.startswith(("H 100644 ", "H 100755 ", "H 120000 "))
              for entry in entries if entry), "unsupported Git index flags or entries")
-    need(not git(repo, "status", "--porcelain=v1", "--untracked-files=all"), "dirty checkout")
+    status = git(repo, "status", "--porcelain=v1", "--untracked-files=all")
+    need(not status, "dirty checkout", paths=capped(line[3:] for line in status.splitlines()))
     if action is None:
         return
     path = action["path"]
@@ -337,7 +370,103 @@ def check(cp, repo, ref, execute, timeout):
 def now():
     return datetime.now(timezone.utc).isoformat()
 
+DEFAULT_BASES = ("refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master",
+                 "refs/remotes/origin/main", "refs/remotes/origin/master")
+
+def commit_id(repo, rev):
+    need(0 < len(rev) <= 256 and not rev.startswith("-") and "\0" not in rev,
+         "invalid base revision")
+    try:
+        return git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                   rev + "^{commit}").strip()
+    except subprocess.CalledProcessError:
+        raise ValueError("invalid base revision") from None
+
+def default_base(repo, branch):
+    # After `git clone --branch <feature>`, origin/HEAD names the feature branch itself, and
+    # the merge base with it is the sender's head. Skip any candidate that is this branch.
+    own = {f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"}
+    for ref in DEFAULT_BASES:
+        try:
+            name = git(repo, "rev-parse", "--verify", "--quiet", "--symbolic-full-name",
+                       "--end-of-options", ref).strip()
+            if name in own:
+                continue
+            git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
+            return git(repo, "merge-base", "HEAD", ref).strip()
+        except subprocess.CalledProcessError:
+            continue
+    raise ValueError("no base found; pass --base, or --db for a task in the queue")
+
+def recorded(db, task):
+    # Base and scope are fixed once a task is in the queue, so a receiver's draft takes them
+    # from there rather than from its clone's idea of the default branch.
+    if not db or not Path(db).is_file():
+        return {}
+    uri = Path(db).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, timeout=5, uri=True)) as c:
+        try:
+            row = c.execute("SELECT checkpoint FROM tasks WHERE task=?", (task,)).fetchone()
+        except sqlite3.OperationalError:
+            return {}
+    return json.loads(row[0]) if row else {}
+
+def draft(a):
+    # Git supplies branch, head, base and scope; the caller supplies only intent. The result
+    # goes through validate, so a draft is never something validate would refuse.
+    repo = a.repo
+    known = recorded(a.db, a.task)
+    try:
+        branch = git(repo, "symbolic-ref", "--short", "HEAD").strip()
+    except subprocess.CalledProcessError:
+        raise ValueError("detached HEAD; check out the feature branch") from None
+    head = git(repo, "rev-parse", "HEAD").strip()
+    if a.base is not None:
+        base = commit_id(repo, a.base)
+    else:
+        base = known.get("base") or default_base(repo, branch)
+    scope = a.scope if a.scope is not None else known.get("scope")
+    notice = None
+    if scope is None:
+        paths = [p for p in git(repo, "log", "--no-show-signature", "--format=", "--name-only",
+                 "-z", "--no-renames", "--no-ext-diff", f"{base}..{head}").split("\0") if p]
+        common = []
+        for parts in zip(*(p.split("/")[:-1] for p in paths)):
+            if len(set(parts)) > 1:
+                break
+            common.append(parts[0])
+        need(paths, "cannot infer scope; pass --scope")
+        scope = "/".join(common) or ROOT
+        if scope == ROOT:
+            # Scope is fixed at init, so say what widened it while the sender can still narrow it.
+            top = sorted({p.split("/")[0] + ("/" if "/" in p else "") for p in paths})
+            shown = ", ".join(top[:DETAIL_ITEMS]) + (", ..." if len(top) > DETAIL_ITEMS else "")
+            notice = f'scope "." because commits touch {shown}; pass --scope to narrow'
+    criteria = a.done + a.pending
+    tests = dict.fromkeys(criteria, "not_run")
+    for item in a.result:
+        cid, _, status = item.partition("=")
+        need(status in ("pass", "fail", "not_run"), "invalid result; use ID=pass, ID=fail or ID=not_run")
+        need(cid in tests, "result for an unknown criterion", criterion=cid)
+        tests[cid] = status
+    unproven = [c for c in a.done if not any(r.partition("=")[0] == c for r in a.result)]
+    need(not unproven, "completed criteria need a result", missing=unproven)
+    action = None
+    if a.next_edit or a.next_test:
+        action = {"kind": "edit", "path": a.next_edit} if a.next_edit else {"kind": "test", "path": a.next_test}
+    need(action or not a.pending, "pending criteria need --next-edit or --next-test")
+    cp = dict(version=1, task=a.task, owner=a.owner, branch=branch, base=base, head=head,
+              scope=scope, completed=a.done, pending=a.pending, tests=tests, next=action,
+              blockers=a.blocker)
+    cp = validate(cp, repo)
+    if notice:
+        print(json.dumps({"notice": notice}) if Parser.json_errors else
+              printable(f"patchferry: {notice}"), file=sys.stderr)
+    return cp
+
 def run(a):
+    if a.op == "draft":
+        return draft(a)
     if a.op == "validate":
         return validate(read_checkpoint(a.checkpoint),a.repo)
     if a.op == "check":
@@ -348,7 +477,9 @@ def run(a):
         cp = validate(read_checkpoint(a.checkpoint),a.repo)
         need(cp["pending"],"initial checkpoint requires pending work")
         need(all(token(x) for x in a.allow) and cp["owner"] in a.allow, "owner not authorized")
-        need(a.require and all(k in cp["tests"] for k in a.require), "missing required test result")
+        need(a.require, "missing required test result")
+        missing = [k for k in a.require if k not in cp["tests"]]
+        need(not missing, "missing required test result", missing=missing)
         need(set(a.require) <= set(cp["completed"]+cp["pending"]), "required tests must be tracked as criteria")
         need(all(cp["tests"][k] == "pass" for k in a.require if k in cp["completed"]),
              "completed criteria require passing test evidence")
@@ -379,7 +510,7 @@ def run(a):
                         head=cp["head"], available=[actor for actor in allowed if actor not in unavailable],
                         checkpointed_at=updated)
         need(a.actor in allowed,"provider not authorized")
-        need(a.generation == gen,"stale lease generation")
+        need(a.generation == gen,"stale lease generation", current=gen, given=a.generation)
         if a.op == "claim":
             need(status == "interrupted","task is not available for claim")
             need(a.actor not in unavailable,"provider marked unavailable")
@@ -394,17 +525,19 @@ def run(a):
             elif a.op == "resume":
                 verified = validate(cp,a.repo)
                 nxt = verified["next"]
-                argv = [sys.executable, nxt["path"]] if nxt and nxt["kind"] == "test" else None
+                argv = [sys.executable, "-B", "-m", "unittest", "discover", "-s",
+                        posixpath.dirname(nxt["path"]) or ".", "-p", posixpath.basename(nxt["path"])] if nxt and nxt["kind"] == "test" else None
                 return dict(verified,generation=gen,status=status,checkpointed_at=updated,next_argv=argv)
             else:
                 replacement=validate(read_checkpoint(a.checkpoint),a.repo)
-                need(all(cp[k]==replacement[k] for k in ("task","owner","base","scope","branch")),
-                     "checkpoint policy changed")
+                changed=[k for k in ("task","owner","base","scope","branch") if cp[k]!=replacement[k]]
+                need(not changed, "checkpoint policy changed", fields=changed)
                 ancestor(a.repo,cp["head"],replacement["head"])
                 criteria = set(cp["completed"]+cp["pending"])
                 need(criteria == set(replacement["completed"]+replacement["pending"]),
                      "acceptance criteria changed")
-                need(all(k in replacement["tests"] for k in required),"missing required test result")
+                missing = [k for k in required if k not in replacement["tests"]]
+                need(not missing, "missing required test result", missing=missing)
                 need(all(replacement["tests"][k]=="pass" for k in required if k in replacement["completed"]),
                      "completed criteria require passing test evidence")
                 if a.op == "finish":
@@ -419,11 +552,37 @@ def run(a):
                   (owner,gen+1,status,json.dumps(cp),json.dumps(unavailable),now(),a.task))
         return dict(task=a.task,owner=owner,generation=gen+1,status=status)
 
+class Parser(argparse.ArgumentParser):
+    json_errors = False
+
+    def error(self, message):
+        if Parser.json_errors:
+            report(f"usage: {message}", {"usage": self.format_usage().strip()}, True)
+            sys.exit(2)
+        super().error(printable(message))
+
+def report(message, details=None, as_json=False):
+    # Text stays "patchferry: <message>". JSON is one line on stderr; json.dumps escapes
+    # control characters, so neither form can drive the reader's terminal.
+    if as_json:
+        error = {"error": printable(message)}
+        if details:
+            error["details"] = details
+        error["exit_code"] = 2
+        print(json.dumps(error), file=sys.stderr)
+    else:
+        print(f"patchferry: {printable(message)}", file=sys.stderr)
+
 def main():
-    parser=argparse.ArgumentParser(prog="patchferry", description=__doc__)
+    as_json = Parser.json_errors = "--errors=json" in sys.argv or any(
+        a == "--errors" and b == "json" for a, b in zip(sys.argv, sys.argv[1:]))
+    parser=Parser(prog="patchferry", description=__doc__)
     parser.add_argument("--version", action="version", version="%(prog)s 0.1.1")
     parser.add_argument("--db", help="path to a local SQLite queue, outside the checkout")
     parser.add_argument("--repo", default=".", help="checkout root (default: current directory)")
+    parser.add_argument("--errors", choices=("text","json"), default="text",
+                        help="error format on stderr: text (default) or one JSON object per error")
+
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("validate").add_argument("checkpoint")
     p=sub.add_parser("check", help="re-run the repository's declared checks and compare them with the checkpoint's claims")
@@ -433,6 +592,19 @@ def main():
     p.add_argument("--run", action="store_true", help="execute the checks (default: show the plan only)")
     p.add_argument("--timeout", type=int, default=120, help="seconds per check (1-600, default 120)")
     sub.add_parser("inspect").add_argument("task")
+    p=sub.add_parser("draft", help="print a checkpoint filled in from Git (branch, head, base, scope)")
+    p.add_argument("--task", required=True)
+    p.add_argument("--owner", required=True)
+    p.add_argument("--base", help="commit before the first change (default: the queued task's base, else the merge base with main)")
+    p.add_argument("--scope", help="directory every change is in (default: the queued task's scope, else inferred from the commits)")
+    p.add_argument("--done", action="append", default=[], metavar="ID", help="completed criterion")
+    p.add_argument("--pending", action="append", default=[], metavar="ID", help="pending criterion")
+    p.add_argument("--result", action="append", default=[], metavar="ID=STATUS",
+                   help="observed result: pass, fail or not_run (default not_run)")
+    p.add_argument("--blocker", action="append", default=[], metavar="ID")
+    nxt=p.add_mutually_exclusive_group()
+    nxt.add_argument("--next-edit", metavar="PATH")
+    nxt.add_argument("--next-test", metavar="PATH")
     p=sub.add_parser("init")
     p.add_argument("checkpoint")
     p.add_argument("--allow",action="append",required=True)
@@ -445,13 +617,13 @@ def main():
         if op in ("save","finish"):
             p.add_argument("checkpoint")
     a=parser.parse_args()
-    if a.op not in ("validate", "check") and a.db is None:
+    if a.op not in ("validate", "check", "draft") and a.db is None:
         parser.error("--db is required for queue operations")
     try:
         result = run(a)
         print(json.dumps(result,sort_keys=True))
     except (ValueError,OSError,sqlite3.Error,subprocess.SubprocessError) as exc:
-        print(f"patchferry: {exc}",file=sys.stderr)
+        report(exc, getattr(exc, "details", None), as_json)
         return 2
     return 1 if a.op == "check" and a.run and not result["ok"] else 0
 
