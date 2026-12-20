@@ -208,7 +208,86 @@ def ancestor(repo,a,b):
 def now():
     return datetime.now(timezone.utc).isoformat()
 
+DEFAULT_BASES = ("refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master",
+                 "refs/remotes/origin/main", "refs/remotes/origin/master")
+
+def commit_id(repo, rev):
+    need(0 < len(rev) <= 256 and not rev.startswith("-") and "\0" not in rev,
+         "invalid base revision")
+    try:
+        return git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                   rev + "^{commit}").strip()
+    except subprocess.CalledProcessError:
+        raise ValueError("invalid base revision") from None
+
+def default_base(repo):
+    for ref in DEFAULT_BASES:
+        try:
+            git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
+            return git(repo, "merge-base", "HEAD", ref).strip()
+        except subprocess.CalledProcessError:
+            continue
+    raise ValueError("no base found; pass --base")
+
+def recorded(db, task):
+    # Base and scope are fixed once a task is in the queue, so a receiver's draft takes them
+    # from there rather than from its clone's idea of the default branch.
+    if not db or not Path(db).is_file():
+        return {}
+    uri = Path(db).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, timeout=5, uri=True)) as c:
+        try:
+            row = c.execute("SELECT checkpoint FROM tasks WHERE task=?", (task,)).fetchone()
+        except sqlite3.OperationalError:
+            return {}
+    return json.loads(row[0]) if row else {}
+
+def draft(a):
+    # Git supplies branch, head, base and scope; the caller supplies only intent. The result
+    # goes through validate, so a draft is never something validate would refuse.
+    repo = a.repo
+    known = recorded(a.db, a.task)
+    try:
+        branch = git(repo, "symbolic-ref", "--short", "HEAD").strip()
+    except subprocess.CalledProcessError:
+        raise ValueError("detached HEAD; check out the feature branch") from None
+    head = git(repo, "rev-parse", "HEAD").strip()
+    if a.base is not None:
+        base = commit_id(repo, a.base)
+    else:
+        base = known.get("base") or default_base(repo)
+    scope = a.scope if a.scope is not None else known.get("scope")
+    if scope is None:
+        touched = [p.split("/")[:-1] for p in git(repo, "log", "--no-show-signature", "--format=",
+                   "--name-only", "-z", "--no-renames", "--no-ext-diff", f"{base}..{head}").split("\0") if p]
+        common = []
+        for parts in zip(*touched):
+            if len(set(parts)) > 1:
+                break
+            common.append(parts[0])
+        need(touched and common, "cannot infer scope; pass --scope")
+        scope = "/".join(common)
+    criteria = a.done + a.pending
+    tests = dict.fromkeys(criteria, "not_run")
+    for item in a.result:
+        cid, _, status = item.partition("=")
+        need(status in ("pass", "fail", "not_run"), "invalid result; use ID=pass, ID=fail or ID=not_run")
+        need(cid in tests, "result for an unknown criterion", criterion=cid)
+        tests[cid] = status
+    unproven = [c for c in a.done if not any(r.partition("=")[0] == c for r in a.result)]
+    need(not unproven, "completed criteria need a result", missing=unproven)
+    action = None
+    if a.next_edit or a.next_test:
+        action = {"kind": "edit", "path": a.next_edit} if a.next_edit else {"kind": "test", "path": a.next_test}
+    need(action or not a.pending, "pending criteria need --next-edit or --next-test")
+    cp = dict(version=1, task=a.task, owner=a.owner, branch=branch, base=base, head=head,
+              scope=scope, completed=a.done, pending=a.pending, tests=tests, next=action,
+              blockers=a.blocker)
+    return validate(cp, repo)
+
 def run(a):
+    if a.op == "draft":
+        return draft(a)
     if a.op == "validate":
         return validate(read_checkpoint(a.checkpoint),a.repo)
     if a.op == "init":
@@ -323,6 +402,19 @@ def main():
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("validate").add_argument("checkpoint")
     sub.add_parser("inspect").add_argument("task")
+    p=sub.add_parser("draft", help="print a checkpoint filled in from Git (branch, head, base, scope)")
+    p.add_argument("--task", required=True)
+    p.add_argument("--owner", required=True)
+    p.add_argument("--base", help="commit before the first change (default: the queued task's base, else the merge base with main)")
+    p.add_argument("--scope", help="directory every change is in (default: the queued task's scope, else inferred from the commits)")
+    p.add_argument("--done", action="append", default=[], metavar="ID", help="completed criterion")
+    p.add_argument("--pending", action="append", default=[], metavar="ID", help="pending criterion")
+    p.add_argument("--result", action="append", default=[], metavar="ID=STATUS",
+                   help="observed result: pass, fail or not_run (default not_run)")
+    p.add_argument("--blocker", action="append", default=[], metavar="ID")
+    nxt=p.add_mutually_exclusive_group()
+    nxt.add_argument("--next-edit", metavar="PATH")
+    nxt.add_argument("--next-test", metavar="PATH")
     p=sub.add_parser("init")
     p.add_argument("checkpoint")
     p.add_argument("--allow",action="append",required=True)
@@ -335,7 +427,7 @@ def main():
         if op in ("save","finish"):
             p.add_argument("checkpoint")
     a=parser.parse_args()
-    if a.op != "validate" and a.db is None:
+    if a.op not in ("validate", "draft") and a.db is None:
         parser.error("--db is required for queue operations")
     try:
         print(json.dumps(run(a),sort_keys=True))

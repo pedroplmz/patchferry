@@ -22,7 +22,18 @@ Without installing, `python relay.py` from a [release](https://github.com/pedrop
 ## When you have to stop
 
 1. Commit what you have, even if tests fail.
-2. Write a checkpoint. Use full 40-character commit IDs from `git rev-parse`.
+2. Write a checkpoint. The quickest way is `draft`, which reads the branch, head, base and scope from Git, so you only state the criteria and the next step:
+
+```console
+patchferry --repo . draft --task fix-negative-totals --owner claude \
+  --done accepts-valid --result accepts-valid=pass \
+  --pending rejects-negative --result rejects-negative=fail \
+  --next-test app/test_calculator.py > ../handoff/checkpoint.json
+```
+
+`base` defaults to the task's recorded base when `--db` names a queue that holds the task, and otherwise to the merge base with `origin/HEAD`, `main` or `master`; pass `--base <commit>` to choose it yourself. `scope` defaults to the deepest directory every commit since `base` stays in; pass `--scope` if your changes start at the repository root. Every completed criterion needs a `--result`: `draft` never records a pass you didn't observe. It prints only checkpoints that `validate` accepts, so commit first and keep `git status` empty.
+
+To write it by hand instead, use full 40-character commit IDs from `git rev-parse`:
 
 ```json
 {
@@ -65,14 +76,16 @@ patchferry --repo ../receiver --db ../handoff/queue.sqlite resume fix-negative-t
 
 `resume` checks the checkout again and prints the brief: head, pending criteria, the last test results and `next_argv`, the suggested command. Read the diff since `base` before you run anything. Then reproduce the recorded failure first, so you know you are looking at the same problem. Treat `tests` as the sender's report, not proof: re-run anything marked `pass` that your change could affect.
 
-When you have committed progress, copy the checkpoint, set `owner` to yourself, update `head`, `completed`, `pending`, `tests` and `next`, and record it:
+When you have committed progress, draft the new checkpoint with `--db`. With the queue named, `draft` takes the task's recorded base and scope from it, so your clone's default branch doesn't matter. Then record it:
 
 ```console
-patchferry --repo ../receiver --db ../handoff/queue.sqlite save   fix-negative-totals codex 3 ../handoff/progress.json
-patchferry --repo ../receiver --db ../handoff/queue.sqlite finish fix-negative-totals codex 4 ../handoff/done.json
+patchferry --repo ../receiver --db ../handoff/queue.sqlite draft --task fix-negative-totals --owner codex \
+  --done accepts-valid --done rejects-negative \
+  --result accepts-valid=pass --result rejects-negative=pass > ../handoff/done.json
+patchferry --repo ../receiver --db ../handoff/queue.sqlite finish fix-negative-totals codex 3 ../handoff/done.json
 ```
 
-Each write returns the next generation: `save` here returns 4, so `finish` uses 4. If you skip `save`, finish with 3.
+Use `save` instead of `finish` for unfinished work, with `--pending` and a `--next-test` or `--next-edit` in the draft. Each write returns the next generation: after a `save` that returns 4, `finish` uses 4.
 
 `finish` needs empty `pending` and `blockers`, `next: null`, and every required test `pass`. Task, base, branch, scope and the set of criteria cannot change between saves.
 
