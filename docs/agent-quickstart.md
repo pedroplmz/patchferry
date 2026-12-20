@@ -87,6 +87,28 @@ Each write returns the next generation: `save` here returns 4, so `finish` uses 
 | `provider marked unavailable` | This actor interrupted the task earlier | Hand off to another registered actor |
 | `checkpoint policy changed` | Task, owner, base, scope or branch differs | Keep those fields as recorded |
 
+### Errors an agent can parse
+
+Add `--errors json` before the command to get each error as one JSON object on stderr instead of the `patchferry: <message>` line. The exit code is still 2 and stdout stays empty. `error` is the same message as in the table above; `details` appears when PatchFerry knows what to fix:
+
+```console
+$ patchferry --errors json --db ../handoff/queue.sqlite claim fix-negative-totals codex 7
+{"error": "stale lease generation", "details": {"current": 2, "given": 7}, "exit_code": 2}
+```
+
+| Message | `details` |
+|---|---|
+| `stale lease generation` | `current`, `given` |
+| `stale checkpoint revision` | `expected`, `actual` (commit IDs) |
+| `wrong checked-out branch` | `expected`, `actual` |
+| `dirty checkout` | `paths` |
+| `revision changes outside scope` | `scope`, `paths` |
+| `missing required test result` | `missing` |
+
+Lists hold at most 20 items; a longer list ends with `"and N more"`. Usage mistakes (a missing argument, an unknown command) are reported the same way, with `error` starting `usage: `.
+
+In both formats, characters a terminal would act on (control, format and bidirectional characters, line breaks) are printed as escapes such as `\x1b`, and a message longer than 2,000 characters is cut short, so printing an error from someone else's checkpoint can't drive your terminal.
+
 ## Put it in your agent's instructions
 
 Paste this into `CLAUDE.md`, `AGENTS.md` or your system prompt, adjusting paths:

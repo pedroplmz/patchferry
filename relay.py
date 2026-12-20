@@ -14,11 +14,31 @@ TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
 SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", re.ASCII)
 FIELDS = set("version task owner branch base head scope completed tests pending next blockers".split())
 LIMIT = 32768
+MESSAGE_LIMIT = 2000
+DETAIL_ITEMS = 20
 WINDOWS_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
 
-def need(condition, reason):
+class Rejected(ValueError):
+    """A refusal with a stable message and optional machine-readable details."""
+    def __init__(self, reason, details=None):
+        super().__init__(reason)
+        self.details = details or {}
+
+def need(condition, reason, **details):
     if not condition:
-        raise ValueError(reason)
+        raise Rejected(reason, details)
+
+def printable(text, limit=MESSAGE_LIMIT):
+    # Messages can carry text from checkpoints or Git. Escape anything a terminal would act on
+    # (control, format and bidi characters, line breaks) and bound the length.
+    text = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(text))
+    if len(text) > limit:
+        text = f"{text[:limit]}... ({len(text) - limit} more characters)"
+    return text
+
+def capped(items, limit=DETAIL_ITEMS):
+    items = list(items)
+    return items[:limit] + [f"and {len(items) - limit} more"] * (len(items) > limit)
 
 def token(s):
     return type(s) is str and TOKEN.fullmatch(s) and ".." not in s
@@ -131,14 +151,16 @@ def validate(cp, repo):
     base, head = cp["base"], cp["head"]
     need(Path(git(repo,"rev-parse","--show-toplevel").strip()).resolve() == Path(repo).resolve(),
          "repo must be the checkout root")
-    need(git(repo,"symbolic-ref","--short","HEAD").strip() == cp["branch"],
-         "wrong checked-out branch")
-    need(git(repo,"rev-parse","HEAD").strip() == head, "stale checkpoint revision")
+    branch = git(repo,"symbolic-ref","--short","HEAD").strip()
+    need(branch == cp["branch"], "wrong checked-out branch", expected=cp["branch"], actual=branch)
+    actual = git(repo,"rev-parse","HEAD").strip()
+    need(actual == head, "stale checkpoint revision", expected=head, actual=actual)
     check_worktree(repo, action)
     ancestor(repo,base,head)
     need(not git(repo,"rev-list","--merges",f"{base}..{head}"), "merge revision not permitted")
     touched = git(repo,"log","--no-show-signature","--format=","--name-only","-z","--no-renames","--no-ext-diff",f"{base}..{head}")
-    need(all(beneath(p,scope) for p in touched.split("\0") if p), "revision changes outside scope")
+    outside = sorted({p for p in touched.split("\0") if p and not beneath(p,scope)})
+    need(not outside, "revision changes outside scope", scope=scope, paths=capped(outside))
     if action and action["kind"] == "test":
         need(git(repo,"ls-tree",head,"--",action["path"]).startswith(
             ("100644 blob ", "100755 blob ")), "test action must point to a tracked regular file")
@@ -156,7 +178,8 @@ def check_worktree(repo, action):
     entries = git(repo, "ls-files", "-v", "--stage", "-z").split("\0")
     need(all(entry.startswith(("H 100644 ", "H 100755 ", "H 120000 "))
              for entry in entries if entry), "unsupported Git index flags or entries")
-    need(not git(repo, "status", "--porcelain=v1", "--untracked-files=all"), "dirty checkout")
+    status = git(repo, "status", "--porcelain=v1", "--untracked-files=all")
+    need(not status, "dirty checkout", paths=capped(line[3:] for line in status.splitlines()))
     if action is None:
         return
     path = action["path"]
@@ -192,7 +215,9 @@ def run(a):
         cp = validate(read_checkpoint(a.checkpoint),a.repo)
         need(cp["pending"],"initial checkpoint requires pending work")
         need(all(token(x) for x in a.allow) and cp["owner"] in a.allow, "owner not authorized")
-        need(a.require and all(k in cp["tests"] for k in a.require), "missing required test result")
+        need(a.require, "missing required test result")
+        missing = [k for k in a.require if k not in cp["tests"]]
+        need(not missing, "missing required test result", missing=missing)
         need(set(a.require) <= set(cp["completed"]+cp["pending"]), "required tests must be tracked as criteria")
         need(all(cp["tests"][k] == "pass" for k in a.require if k in cp["completed"]),
              "completed criteria require passing test evidence")
@@ -223,7 +248,7 @@ def run(a):
                         head=cp["head"], available=[actor for actor in allowed if actor not in unavailable],
                         checkpointed_at=updated)
         need(a.actor in allowed,"provider not authorized")
-        need(a.generation == gen,"stale lease generation")
+        need(a.generation == gen,"stale lease generation", current=gen, given=a.generation)
         if a.op == "claim":
             need(status == "interrupted","task is not available for claim")
             need(a.actor not in unavailable,"provider marked unavailable")
@@ -248,7 +273,8 @@ def run(a):
                 criteria = set(cp["completed"]+cp["pending"])
                 need(criteria == set(replacement["completed"]+replacement["pending"]),
                      "acceptance criteria changed")
-                need(all(k in replacement["tests"] for k in required),"missing required test result")
+                missing = [k for k in required if k not in replacement["tests"]]
+                need(not missing, "missing required test result", missing=missing)
                 need(all(replacement["tests"][k]=="pass" for k in required if k in replacement["completed"]),
                      "completed criteria require passing test evidence")
                 if a.op == "finish":
@@ -263,11 +289,37 @@ def run(a):
                   (owner,gen+1,status,json.dumps(cp),json.dumps(unavailable),now(),a.task))
         return dict(task=a.task,owner=owner,generation=gen+1,status=status)
 
+class Parser(argparse.ArgumentParser):
+    json_errors = False
+
+    def error(self, message):
+        if Parser.json_errors:
+            report(f"usage: {message}", {"usage": self.format_usage().strip()}, True)
+            sys.exit(2)
+        super().error(printable(message))
+
+def report(message, details=None, as_json=False):
+    # Text stays "patchferry: <message>". JSON is one line on stderr; json.dumps escapes
+    # control characters, so neither form can drive the reader's terminal.
+    if as_json:
+        error = {"error": printable(message)}
+        if details:
+            error["details"] = details
+        error["exit_code"] = 2
+        print(json.dumps(error), file=sys.stderr)
+    else:
+        print(f"patchferry: {printable(message)}", file=sys.stderr)
+
 def main():
-    parser=argparse.ArgumentParser(prog="patchferry", description=__doc__)
+    as_json = Parser.json_errors = "--errors=json" in sys.argv or any(
+        a == "--errors" and b == "json" for a, b in zip(sys.argv, sys.argv[1:]))
+    parser=Parser(prog="patchferry", description=__doc__)
     parser.add_argument("--version", action="version", version="%(prog)s 0.1.1")
     parser.add_argument("--db", help="path to a local SQLite queue, outside the checkout")
     parser.add_argument("--repo", default=".", help="checkout root (default: current directory)")
+    parser.add_argument("--errors", choices=("text","json"), default="text",
+                        help="error format on stderr: text (default) or one JSON object per error")
+
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("validate").add_argument("checkpoint")
     sub.add_parser("inspect").add_argument("task")
@@ -288,7 +340,7 @@ def main():
     try:
         print(json.dumps(run(a),sort_keys=True))
     except (ValueError,OSError,sqlite3.Error,subprocess.SubprocessError) as exc:
-        print(f"patchferry: {exc}",file=sys.stderr)
+        report(exc, getattr(exc, "details", None), as_json)
         return 2
     return 0
 
