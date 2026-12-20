@@ -1,5 +1,6 @@
 # Unreleased
 
+- New `check` command: re-runs the checks a repository declares in `.patchferry/checks.json`, read from a policy ref the receiver names (`--policy-ref main`), and marks each test claim in a checkpoint as verified or contradicted. Dry run by default; `--run` executes. Each check runs in its own process group with a timeout and an output cap, and all checks share a total time budget. Exit code 0 only when every claim was reproduced. See [check execution](SECURITY.md#check-execution).
 - Hand-off on a typical project layout: scope `.` covers changes that span top-level directories (for example `src/` and `tests/`), and `draft` infers it. Hidden paths, such as `.github/`, are still outside every scope.
 - Paths may contain segments that start with `_`, such as `__init__.py` and `__tests__/`. A change to a Python package's `__init__.py` was refused as outside the scope.
 - `resume` suggests `python -B -m unittest discover -s <dir> -p <file>`. Tests in `tests/` can import the package from the checkout root, tests that import a neighbouring module still work, a test file without a `__main__` block no longer exits 0 having run nothing, and no `__pycache__` files are left to make the next `save` or `finish` fail as a dirty checkout.

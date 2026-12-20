@@ -1,5 +1,6 @@
 """PatchFerry validates Git checkpoints and coordinates local task ownership."""
 import argparse
+import hashlib
 from contextlib import closing
 from datetime import datetime, timezone
 import json
@@ -10,6 +11,8 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
+import time
 
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
 # Path segments may also start with "_" (__init__.py, __tests__), never with "." or "-".
@@ -210,6 +213,160 @@ def ancestor(repo,a,b):
     except subprocess.CalledProcessError:
         raise ValueError("head must descend from the checkpoint base") from None
 
+CHECKS_FILE = ".patchferry/checks.json"
+MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", re.ASCII)
+OUTPUT_LIMIT = 8 * 1024 * 1024
+TOTAL_BUDGET = 1800
+
+def policy_commit(repo, cp, ref):
+    # The receiver names the revision that holds the trusted checks, for example
+    # its own main. Nothing the sender wrote decides it: not the checkpoint's base,
+    # and not any commit on the task branch since that base.
+    need(type(ref) is str and 0 < len(ref) <= 240 and not ref.startswith("-")
+         and ref.strip() == ref, "invalid policy ref")
+    need(ref not in {cp["branch"], "HEAD", "@", "FETCH_HEAD", "ORIG_HEAD"}
+         and not ref.startswith(("HEAD", "@")), "policy ref must not name the task branch or HEAD")
+    try:
+        commit = git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
+    except subprocess.CalledProcessError:
+        raise ValueError("policy ref not found") from None
+    sender = set(git(repo, "rev-list", f"{cp['base']}..{cp['head']}").split())
+    reachable = set(git(repo, "rev-list", commit, "--not", cp["base"]).split())
+    need(not sender & reachable, "policy ref contains commits from the task branch")
+    return commit
+
+def read_checks(repo, commit):
+    listing = git(repo, "ls-tree", "-z", "--full-tree", commit, "--", CHECKS_FILE)
+    if not listing:
+        return {}
+    need(listing.startswith("100644 blob "), "checks file must be a regular file")
+    blob = listing.split()[2]
+    need(int(git(repo, "cat-file", "-s", blob).strip()) <= LIMIT, "oversize checks file")
+    raw = git(repo, "cat-file", "blob", blob)
+    try:
+        spec = json.loads(raw, object_pairs_hook=unique)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("malformed checks file") from exc
+    need(type(spec) is dict and spec.keys() == {"version", "checks"} and spec["version"] == 1
+         and type(spec["checks"]) is dict and len(spec["checks"]) <= 100, "invalid checks file")
+    checks = {}
+    for cid, entry in spec["checks"].items():
+        need(token(cid) and type(entry) is dict and entry.keys() <= {"module", "args"}
+             and type(entry.get("module")) is str and MODULE.fullmatch(entry["module"])
+             and len(entry["module"]) <= 200, f"invalid check {cid!r}")
+        args = entry.get("args", [])
+        need(type(args) is list and len(args) <= 50 and all(
+             type(x) is str and 0 < len(x) <= 512 and "\0" not in x for x in args),
+             f"invalid check {cid!r}")
+        checks[cid] = [entry["module"], *args]
+    return checks
+
+def check_env():
+    keep = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PYTHONHASHSEED="0")
+    return env
+
+def kill_tree(proc):
+    # A check may start its own processes. Stop the whole group, not just the child.
+    if os.name == "nt":
+        taskkill = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe")
+        subprocess.run([taskkill, "/T", "/F", "/PID", str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        try:
+            os.killpg(proc.pid, 9)
+        except (ProcessLookupError, PermissionError):
+            pass
+    proc.kill()
+    proc.wait()
+
+def run_check(argv, repo, timeout):
+    """Run one check; output goes to a bounded temporary file, never into memory."""
+    with tempfile.TemporaryFile() as out:
+        extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+                 else {"start_new_session": True})
+        started = time.monotonic()
+        proc = subprocess.Popen(argv, cwd=repo, env=check_env(), stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=subprocess.STDOUT, **extra)
+        observed = None
+        while proc.poll() is None:
+            if time.monotonic() - started > timeout:
+                observed = "timeout"
+            elif os.fstat(out.fileno()).st_size > OUTPUT_LIMIT:
+                observed = "output_limit"
+            if observed:
+                break
+            time.sleep(0.05)
+        code = proc.returncode
+        kill_tree(proc)  # also reaps descendants left behind by a finished check
+        if observed is None:
+            observed = "pass" if code == 0 else "fail"
+        digest, size = hashlib.sha256(), 0
+        out.seek(0)
+        while size < OUTPUT_LIMIT + 65536 and (chunk := out.read(65536)):
+            digest.update(chunk)
+            size += len(chunk)
+        out.seek(max(0, size - 1000))
+        tail = out.read(1000).decode("utf-8", "replace")
+        return dict(observed=observed, exit_code=code if observed in ("pass", "fail") else None,
+                    seconds=round(time.monotonic() - started, 3),
+                    output_bytes=size, output_sha256=digest.hexdigest(), output_tail=tail)
+
+def check(cp, repo, ref, execute, timeout):
+    policy = policy_commit(repo, cp, ref)
+    checks = read_checks(repo, policy)
+    results, problems = [], []
+    deadline = time.monotonic() + TOTAL_BUDGET
+    for cid, claimed in sorted(cp["tests"].items()):
+        entry = dict(criterion=cid, claimed=claimed)
+        if cid not in checks:
+            entry["verdict"] = "not_declared"
+            if claimed != "not_run":
+                problems.append(f"{cid} (claimed {claimed}, no declared check)")
+            results.append(entry)
+            continue
+        entry["argv"] = [sys.executable, "-B", "-m", *checks[cid]]
+        if not execute:
+            results.append(dict(entry, verdict="planned"))
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            results.append(dict(entry, verdict="not_run_budget"))
+            problems.append(f"{cid} (total time budget exhausted)")
+            continue
+        entry.update(run_check(entry["argv"], repo, min(timeout, remaining)))
+        observed = entry["observed"]
+        if observed not in ("pass", "fail"):
+            entry["verdict"] = "error"
+            problems.append(f"{cid} ({observed})")
+        elif claimed == "not_run":
+            entry["verdict"] = "unclaimed"
+        elif claimed == observed:
+            entry["verdict"] = "verified"
+        else:
+            entry["verdict"] = "contradicted"
+            problems.append(f"{cid} (claimed {claimed}, observed {observed})")
+        results.append(entry)
+    claims = [r for r in results if r["claimed"] != "not_run"]
+    verified = sum(r["verdict"] == "verified" for r in claims)
+    ok = bool(execute and claims and verified == len(claims) and not problems)
+    if not execute:
+        planned = sum(r["verdict"] == "planned" for r in results)
+        summary = f"dry run: {planned} checks planned from {ref}; pass --run to execute"
+    else:
+        summary = f"{verified} of {len(claims)} claims verified"
+        if not claims:
+            summary = "no pass or fail claims to verify"
+        if problems:
+            summary += "; not verified: " + ", ".join(problems)
+    head_after = git(repo, "rev-parse", "HEAD").strip()
+    tree_clean = not git(repo, "status", "--porcelain=v1", "--untracked-files=all")
+    return dict(task=cp["task"], head=cp["head"], executed=execute, ok=ok,
+                checks_file=CHECKS_FILE, policy_ref=ref, policy_commit=policy,
+                results=results, summary=summary, problems=len(problems),
+                head_unchanged_after=head_after == cp["head"], tree_clean_after=tree_clean)
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -312,6 +469,10 @@ def run(a):
         return draft(a)
     if a.op == "validate":
         return validate(read_checkpoint(a.checkpoint),a.repo)
+    if a.op == "check":
+        need(0 < a.timeout <= 600, "timeout must be 1 to 600 seconds")
+        return check(validate(read_checkpoint(a.checkpoint),a.repo), a.repo, a.policy_ref,
+                     a.run, a.timeout)
     if a.op == "init":
         cp = validate(read_checkpoint(a.checkpoint),a.repo)
         need(cp["pending"],"initial checkpoint requires pending work")
@@ -424,6 +585,12 @@ def main():
 
     sub=parser.add_subparsers(dest="op",required=True)
     sub.add_parser("validate").add_argument("checkpoint")
+    p=sub.add_parser("check", help="re-run the repository's declared checks and compare them with the checkpoint's claims")
+    p.add_argument("checkpoint")
+    p.add_argument("--policy-ref", required=True,
+                   help="trusted revision holding .patchferry/checks.json, such as main (never the task branch)")
+    p.add_argument("--run", action="store_true", help="execute the checks (default: show the plan only)")
+    p.add_argument("--timeout", type=int, default=120, help="seconds per check (1-600, default 120)")
     sub.add_parser("inspect").add_argument("task")
     p=sub.add_parser("draft", help="print a checkpoint filled in from Git (branch, head, base, scope)")
     p.add_argument("--task", required=True)
@@ -450,14 +617,15 @@ def main():
         if op in ("save","finish"):
             p.add_argument("checkpoint")
     a=parser.parse_args()
-    if a.op not in ("validate", "draft") and a.db is None:
+    if a.op not in ("validate", "check", "draft") and a.db is None:
         parser.error("--db is required for queue operations")
     try:
-        print(json.dumps(run(a),sort_keys=True))
+        result = run(a)
+        print(json.dumps(result,sort_keys=True))
     except (ValueError,OSError,sqlite3.Error,subprocess.SubprocessError) as exc:
         report(exc, getattr(exc, "details", None), as_json)
         return 2
-    return 0
+    return 1 if a.op == "check" and a.run and not result["ok"] else 0
 
 if __name__=="__main__":
     sys.exit(main())

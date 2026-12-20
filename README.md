@@ -51,7 +51,28 @@ Queue mutations return the new generation. `inspect`, `resume`, and `validate` a
 - Full Git object ID matches HEAD on the named branch. Revisions since base must be linear and confined to the declared directory.
 - Claim and resume check the checkout. The task's criterion set, base, branch, and scope stay fixed across saves. Save and finish also require the new commit to descend from the previous checkpoint.
 - SQLite compares owner and generation inside the write transaction. Competing claims produce one winner, and an uncommitted write rolls back when its process exits.
-- Test outcomes are reports supplied by the sender or receiver. The CLI inspects Git and prints JSON. It never runs your tests or checkpoint text, and it runs Git only with the controls listed in the [threat model](SECURITY.md#git-invocation-controls). It does not make an untrusted checkout safe to validate.
+- Test outcomes are reports supplied by the sender or receiver. Every command except `check --run` only inspects Git and prints JSON, and none of them runs checkpoint text. Git runs only with the controls listed in the [threat model](SECURITY.md#git-invocation-controls). PatchFerry does not make an untrusted checkout safe to validate.
+
+## Re-check claims before you continue
+
+A receiving agent shouldn't trust "tests pass" just because the sender said so. `check` re-runs the checks your repository declares and compares each result with the checkpoint's claim.
+
+1. Commit `.patchferry/checks.json` on a branch you control, such as `main`. It maps criterion IDs to Python modules:
+
+```json
+{"version": 1, "checks": {"accepts-valid": {"module": "unittest", "args": ["app.test_calculator"]}}}
+```
+
+2. The receiver previews the plan, then runs it:
+
+```console
+python relay.py --repo ./receiving-checkout check ./checkpoint.json --policy-ref main
+python relay.py --repo ./receiving-checkout check ./checkpoint.json --policy-ref main --run
+```
+
+Each claim comes back as `verified`, `contradicted`, `unclaimed` (claimed `not_run`), `not_declared` (no check for it) or `error` (timeout or too much output). The summary line reads, for example, `1 of 2 claims verified; not verified: accepts-valid (claimed pass, observed fail)`. With `--run`, exit code 0 means every pass or fail claim was reproduced. Anything else exits 1, so hooks and CI can stop on it.
+
+Commands come only from the policy ref you name, never from the checkpoint or the task branch. Running a check runs the sender's code, so read [check execution](SECURITY.md#check-execution) first.
 
 Read the [threat model](SECURITY.md) before sharing a queue. See [benchmarks and prior art](BENCHMARKS.md) for the comparison with manual handoffs and transcript-oriented tools.
 
