@@ -33,6 +33,7 @@ Security = "https://github.com/pedroplmz/patchferry/blob/main/SECURITY.md"
 
 [project.scripts]
 patchferry = "patchferry.relay:main"
+patchferry-mcp = "patchferry.mcp_server:main"
 
 # relay.py stays the single source file and the single version string.
 [tool.hatch.version]

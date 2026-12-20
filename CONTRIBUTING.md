@@ -25,6 +25,7 @@ To try the packaged command, `python -m pip install -e .` gives you `patchferry`
 ## Make a change
 
 - Keep `relay.py` dependency-free and compatible with Python 3.12.
+- All rules live in `relay.py`. `src/patchferry/mcp_server.py` only translates MCP tool calls into CLI arguments; a new rule never goes there.
 - Add a test for each behavior change, run through the normal CLI entry point. For validation or queue changes, show the new test fails without your fix.
 - Keep error messages short, lowercase and stable; tools and agents match on them.
 - Changes to Git invocation, path checks or the queue need a note in the PR on how they affect the [threat model](SECURITY.md). Security problems go through private reporting, never a public issue.

@@ -13,6 +13,8 @@ patchferry --version
 
 Without installing, `python relay.py` from a [release](https://github.com/pedroplmz/patchferry/releases) works the same way.
 
+To call PatchFerry as tools instead of shell commands, add the [MCP server](mcp.md): `claude mcp add patchferry -- patchferry-mcp`.
+
 ## Before you start: one clean feature branch
 
 - Commit your work on a feature branch (not `main`, `master` or `HEAD`) and leave `git status` empty.
