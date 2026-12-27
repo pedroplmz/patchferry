@@ -22,7 +22,7 @@ Without installing, `python relay.py` from a [release](https://github.com/pedrop
 ## When you have to stop
 
 1. Commit what you have, even if tests fail.
-2. Write a checkpoint. The quickest way is `draft`, which reads the branch, head, base and scope from Git, so you only state the criteria and the next step:
+2. Write a checkpoint. `draft` is not in version 0.1.1 on PyPI yet: install from this repository to use it (`pip install git+https://github.com/pedroplmz/patchferry`), or write the file by hand as shown below. `draft` reads the branch, head, base and scope from Git, so you only state the criteria and the next step:
 
 ```console
 patchferry --repo . draft --task fix-negative-totals --owner claude \
