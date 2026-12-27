@@ -4,17 +4,17 @@ import subprocess
 import sys
 import unittest
 
-import test_relay
-from test_relay import CLI, commit, git
-import relay
+import test_handoff
+from test_handoff import CLI, commit, git
+from patchferry import cli
 
 
 class Errors(unittest.TestCase):
-    setUp = test_relay.Fixture.setUp
-    call = test_relay.Fixture.call
-    argv = test_relay.Fixture.argv
-    setup_queue = test_relay.Fixture.setup_queue
-    interrupted = test_relay.Fixture.interrupted
+    setUp = test_handoff.Fixture.setUp
+    call = test_handoff.Fixture.call
+    argv = test_handoff.Fixture.argv
+    setup_queue = test_handoff.Fixture.setup_queue
+    interrupted = test_handoff.Fixture.interrupted
 
     def fail_json(self, *args, checkpoint=None):
         """Run with --errors json, expect exit 2, and return the parsed stderr object."""
@@ -88,20 +88,20 @@ class Errors(unittest.TestCase):
 
     def test_printable_escapes_control_and_format_characters(self):
         hostile = "ok\x1b[2J\x1b]0;title\x07\u202eevil\r\nnext\x00"
-        shown = relay.printable(hostile)
+        shown = cli.printable(hostile)
         self.assertEqual(shown, "ok\\x1b[2J\\x1b]0;title\\x07\\u202eevil\\r\\nnext\\x00")
         self.assertTrue(shown.isprintable())
-        self.assertEqual(relay.printable("caf\u00e9 \u2713"), "caf\u00e9 \u2713")
+        self.assertEqual(cli.printable("caf\u00e9 \u2713"), "caf\u00e9 \u2713")
 
     def test_printable_caps_length(self):
-        shown = relay.printable("k" * 5000)
-        self.assertLessEqual(len(shown), relay.MESSAGE_LIMIT + 40)
+        shown = cli.printable("k" * 5000)
+        self.assertLessEqual(len(shown), cli.MESSAGE_LIMIT + 40)
         self.assertTrue(shown.endswith("(3000 more characters)"), shown[-40:])
 
     def test_detail_lists_are_capped(self):
         many = [f"p{i:03}" for i in range(50)]
-        self.assertEqual(relay.capped(many), many[:20] + ["and 30 more"])
-        self.assertEqual(relay.capped(many[:3]), many[:3])
+        self.assertEqual(cli.capped(many), many[:20] + ["and 30 more"])
+        self.assertEqual(cli.capped(many[:3]), many[:3])
 
 
 if __name__ == "__main__":

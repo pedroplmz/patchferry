@@ -1,7 +1,7 @@
 """The documented hand-off, end to end, on a typical project layout.
 
 The sender stops with a failing test in a project that keeps its package and its tests in
-separate top-level directories. The receiver follows docs/agent-quickstart.md literally:
+separate top-level directories. The receiver follows docs/guide.md literally:
 clone the branch, claim, resume, run `next_argv` from the checkout, fix, draft and finish.
 """
 import os
@@ -9,8 +9,8 @@ import subprocess
 import sys
 import unittest
 
-import test_relay
-from test_relay import commit, git
+import test_handoff
+from test_handoff import commit, git
 
 TEST = """import unittest
 from calc import total
@@ -26,9 +26,9 @@ class Total(unittest.TestCase):
 
 
 class Flow(unittest.TestCase):
-    setUp = test_relay.Fixture.setUp
-    call = test_relay.Fixture.call
-    argv = test_relay.Fixture.argv
+    setUp = test_handoff.Fixture.setUp
+    call = test_handoff.Fixture.call
+    argv = test_handoff.Fixture.argv
 
     def run_next(self, argv):
         # As an agent would: from the checkout root, with Python writing bytecode as usual.

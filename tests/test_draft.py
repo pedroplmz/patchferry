@@ -3,16 +3,16 @@ import json
 import subprocess
 import unittest
 
-import test_relay
-from test_relay import commit, git
+import test_handoff
+from test_handoff import commit, git
 
 
 class Draft(unittest.TestCase):
-    setUp = test_relay.Fixture.setUp
-    call = test_relay.Fixture.call
-    argv = test_relay.Fixture.argv
-    interrupted = test_relay.Fixture.interrupted
-    setup_queue = test_relay.Fixture.setup_queue
+    setUp = test_handoff.Fixture.setUp
+    call = test_handoff.Fixture.call
+    argv = test_handoff.Fixture.argv
+    interrupted = test_handoff.Fixture.interrupted
+    setup_queue = test_handoff.Fixture.setup_queue
 
     INTENT = ("--task", "sample-task", "--owner", "a", "--done", "unit", "--result", "unit=pass",
               "--pending", "regression", "--next-edit", "app/core.py")

@@ -26,7 +26,9 @@ patchferry --repo . --db ../handoff/queue.sqlite resume fix-totals codex 3
 
 The number at the end is the turn. Every command prints the next one.
 
-Start from [sample-checkpoint.json](sample-checkpoint.json), or follow the [step-by-step guide](docs/agent-quickstart.md).
+To watch a full handoff in a throwaway folder, clone this repository and run `python examples/demo.py`.
+
+For your own project, start from [examples/checkpoint.json](examples/checkpoint.json), or follow the [step-by-step guide](docs/guide.md).
 
 ## When not to use it
 
@@ -38,4 +40,4 @@ Start from [sample-checkpoint.json](sample-checkpoint.json), or follow the [step
 
 Small and stable. It gets bug and security fixes; no large features are planned.
 
-[Security notes](SECURITY.md) · [Comparison with other approaches](BENCHMARKS.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+[Guide](docs/guide.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)

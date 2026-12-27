@@ -7,22 +7,22 @@ import subprocess
 import sys
 import unittest
 
-import test_relay
+import test_handoff
 
-from test_relay import git
+from test_handoff import git
 
 # Some sandboxes put a wrapper named git first on PATH that never runs repository-configured
-# programs (Claude Code's cloud sandbox does). There the controls below cannot fire, so the
+# programs. There the controls below cannot fire, so the
 # matching "never runs" checks would pass without proving anything. Skip them instead of failing.
 NO_PROGRAMS = ('control did not fire: this Git does not run repository-configured programs, '
                'so this check proves nothing here. Run with the real Git first on PATH.')
 
 
 class Hardening(unittest.TestCase):
-    setUp = test_relay.Fixture.setUp
-    call = test_relay.Fixture.call
-    argv = test_relay.Fixture.argv
-    setup_queue = test_relay.Fixture.setup_queue
+    setUp = test_handoff.Fixture.setUp
+    call = test_handoff.Fixture.call
+    argv = test_handoff.Fixture.argv
+    setup_queue = test_handoff.Fixture.setup_queue
 
     def test_assume_unchanged_cannot_hide_dirty_file(self):
         git(self.repo, 'update-index', '--assume-unchanged', 'app/core.py')
@@ -121,7 +121,7 @@ class Hardening(unittest.TestCase):
                          'validate must not modify repository configuration')
 
     def test_git_is_resolved_only_from_trusted_path_entries(self):
-        import relay
+        from patchferry import cli
         trusted = Path(shutil.which('git')).parent
         planted = self.root / 'planted'
         planted.mkdir()
@@ -145,12 +145,12 @@ class Hardening(unittest.TestCase):
             for entry in ['', '.', 'planted', str(planted), str(inside), str(self.repo), *links]:
                 with self.subTest(entry=entry):
                     os.environ['PATH'] = os.pathsep.join([entry, str(trusted)])
-                    found = Path(relay.find_git(self.repo, os.getcwd()))
+                    found = Path(cli.find_git(self.repo, os.getcwd()))
                     self.assertTrue(found.is_absolute())
                     self.assertEqual(found.parent.resolve(), trusted.resolve())
             os.environ['PATH'] = os.pathsep.join(['.', str(planted), str(inside)])
             with self.assertRaises(ValueError):
-                relay.find_git(self.repo, os.getcwd())
+                cli.find_git(self.repo, os.getcwd())
         finally:
             os.chdir(old_cwd)
             os.environ['PATH'] = old_path
@@ -158,7 +158,7 @@ class Hardening(unittest.TestCase):
     def test_git_beneath_cwd_but_outside_checkout_is_found(self):
         # Only the checkout is an untrusted subtree; the current directory is untrusted
         # only as itself. Git installed under the cwd (e.g. ~/.local/bin run from ~) works.
-        import relay
+        from patchferry import cli
         bin_dir = self.root / 'home' / '.local' / 'bin'
         bin_dir.mkdir(parents=True)
         name = 'git.exe' if os.name == 'nt' else 'git'
@@ -167,12 +167,12 @@ class Hardening(unittest.TestCase):
         old_path = os.environ.get('PATH', '')
         try:
             os.environ['PATH'] = str(bin_dir)
-            found = relay.find_git(self.repo, str(self.root / 'home'))
+            found = cli.find_git(self.repo, str(self.root / 'home'))
             self.assertEqual(Path(found).resolve(), (bin_dir / name).resolve())
-            found = relay.find_git(self.repo, str(self.root))
+            found = cli.find_git(self.repo, str(self.root))
             self.assertEqual(Path(found).resolve(), (bin_dir / name).resolve())
             with self.assertRaises(ValueError):
-                relay.find_git(self.repo, str(bin_dir))
+                cli.find_git(self.repo, str(bin_dir))
             elsewhere = self.root / 'elsewhere'
             elsewhere.mkdir()
             try:
@@ -182,21 +182,21 @@ class Hardening(unittest.TestCase):
             else:  # a git elsewhere on PATH that links into the current directory
                 os.environ['PATH'] = str(elsewhere)
                 with self.assertRaises(ValueError):
-                    relay.find_git(self.repo, str(bin_dir))
+                    cli.find_git(self.repo, str(bin_dir))
         finally:
             os.environ['PATH'] = old_path
 
     def test_validate_from_filesystem_root_finds_git(self):
         anchor = Path(shutil.which('git')).resolve().anchor
         self.json.write_text(json.dumps(self.payload))
-        result = subprocess.run([sys.executable, '-B', str(test_relay.CLI), '--repo', str(self.repo),
+        result = subprocess.run([sys.executable, '-B', str(test_handoff.CLI), '--repo', str(self.repo),
                                  'validate', str(self.json)], cwd=anchor, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['head'], self.payload['head'])
 
     @unittest.skipIf(os.name == 'nt', 'POSIX executable sentinel; Windows is covered by the git.exe probe')
     def test_committed_git_in_checkout_never_runs(self):
-        from test_relay import commit
+        from test_handoff import commit
         sentinel = self.root / 'planted-git-ran'
         planted = self.repo / 'git'
         planted.write_text(f'#!/bin/sh\necho ran >> "{sentinel}"\nexit 1\n', newline='\n')
@@ -217,7 +217,7 @@ class Hardening(unittest.TestCase):
                 self.assertTrue(sentinel.exists(), 'control: plain PATH lookup runs the planted git')
                 self.assertNotEqual(control.returncode, 0)
                 sentinel.unlink()
-                result = subprocess.run([sys.executable, '-B', str(test_relay.CLI), 'validate',
+                result = subprocess.run([sys.executable, '-B', str(test_handoff.CLI), 'validate',
                                          str(self.json)], cwd=self.repo, env=env,
                                         capture_output=True, text=True)
                 self.assertFalse(sentinel.exists())
@@ -248,7 +248,7 @@ class Hardening(unittest.TestCase):
         self.assertIn('oversize', self.call('validate', self.json, ok=False))
 
     def test_tracked_link_is_rejected_in_scope(self):
-        from test_relay import commit
+        from test_handoff import commit
 
         git(self.repo, 'config', 'core.symlinks', 'false')
         commit(self.repo, 'app/link', '../outside')
