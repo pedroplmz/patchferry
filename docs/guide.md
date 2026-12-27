@@ -95,6 +95,7 @@ Use `save` instead of `finish` for unfinished work, with `--pending` and a `--ne
 | `stale lease generation` | Someone else wrote since you last read | `inspect`, then retry with the current generation |
 | `stale checkpoint revision` | HEAD is not the recorded commit | `git switch <branch>` and `git reset --hard <head>` in a disposable checkout |
 | `dirty checkout` | Uncommitted or untracked files | Commit or remove them; use a clean clone |
+| `dirty checkout` on Windows, right after cloning | Git changed the line endings | Clone with `git clone -c core.autocrlf=false`, or add `* text=auto eol=lf` to `.gitattributes` |
 | `revision changes outside scope` | A commit since base touches another directory | Narrow the commits or start a new task with a wider scope |
 | `provider marked unavailable` | This actor interrupted the task earlier | Hand off to another registered actor |
 | `checkpoint policy changed` | Task, owner, base, scope or branch differs | Keep those fields as recorded |

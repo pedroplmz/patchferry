@@ -26,15 +26,16 @@ class Total(unittest.TestCase):
 
 
 def git(folder, *args):
-    who = ["-c", "user.name=Demo", "-c", "user.email=demo@example.invalid"]
-    return subprocess.run(["git", "-C", str(folder), *who, *args], check=True,
+    # Keep line endings as written: PatchFerry ignores system Git settings such as autocrlf.
+    settings = ["-c", "user.name=Demo", "-c", "user.email=demo@example.invalid", "-c", "core.autocrlf=false"]
+    return subprocess.run(["git", "-C", str(folder), *settings, *args], check=True,
                           capture_output=True, text=True).stdout.strip()
 
 
 def commit(folder, message, **files):
     (folder / "app").mkdir(exist_ok=True)
     for name, text in files.items():
-        (folder / "app" / f"{name}.py").write_text(text, encoding="utf-8")
+        (folder / "app" / f"{name}.py").write_text(text, encoding="utf-8", newline="\n")
     git(folder, "add", ".")
     git(folder, "commit", "-qm", message)
     return git(folder, "rev-parse", "HEAD")
