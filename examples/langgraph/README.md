@@ -26,4 +26,4 @@ Everything runs in a temporary directory with no network access and no model cal
 
 LangGraph checkpointers persist graph state: messages, node outputs and where the graph stopped. PatchFerry records something different, the state of the code: which branch and commit to resume from, which acceptance criteria are done or pending, the last reported test results, and who holds the lease. Use both. Keep only the task ID and generation in graph state and treat PatchFerry as the source of truth for the checkout.
 
-To adapt it, replace the bodies of `sender` and `receiver_work` with your model-backed nodes and keep the `patchferry(...)` calls at the boundaries. Set `PATCHFERRY` to the command that runs the CLI if it is not this checkout's `relay.py`.
+To adapt it, replace the bodies of `sender` and `receiver_work` with your model-backed nodes and keep the `patchferry(...)` calls at the boundaries. Set `PATCHFERRY` to the command that runs the CLI if you don't want to use this checkout.

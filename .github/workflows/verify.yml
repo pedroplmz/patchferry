@@ -1,7 +1,5 @@
-name: Verify
+name: Tests
 on:
-  # Branches with a PR are tested by pull_request; testing their pushes too doubled the
-  # macOS jobs, which queued past the hosted-runner limit and were cancelled.
   push:
     branches: [main]
   pull_request:
@@ -28,9 +26,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: git --version
-      - run: python -B -m unittest -v
-      - run: python -B demo.py
-      - run: python -B benchmark.py
+      - run: python -B -m unittest discover -s tests
+      - run: python -B examples/demo.py
   minimum-git:
     # Ubuntu 24.04 packages Git 2.43.0 and Python 3.12.3: the documented minimums.
     timeout-minutes: 10
@@ -43,6 +40,5 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: python3 -B -m unittest -v
-      - run: python3 -B demo.py
-      - run: python3 -B benchmark.py
+      - run: python3 -B -m unittest discover -s tests
+      - run: python3 -B examples/demo.py

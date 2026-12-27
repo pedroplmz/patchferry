@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "patchferry"
 dynamic = ["version", "readme"]
-description = "Hand off unfinished coding work between agents at a verified Git commit."
+description = "Pass unfinished coding work to another agent at the exact Git commit."
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -32,11 +32,10 @@ Changelog = "https://github.com/pedroplmz/patchferry/blob/main/CHANGELOG.md"
 Security = "https://github.com/pedroplmz/patchferry/blob/main/SECURITY.md"
 
 [project.scripts]
-patchferry = "patchferry.relay:main"
+patchferry = "patchferry.cli:main"
 
-# relay.py stays the single source file and the single version string.
 [tool.hatch.version]
-path = "relay.py"
+path = "src/patchferry/cli.py"
 pattern = 'version="%\(prog\)s (?P<version>[^"]+)"'
 
 # PyPI shows the GitHub README; relative links are made absolute so they resolve there.
@@ -53,10 +52,6 @@ replacement = '](https://github.com/pedroplmz/patchferry/blob/main/\1)'
 [tool.hatch.build.targets.wheel]
 packages = ["src/patchferry"]
 
-[tool.hatch.build.targets.wheel.force-include]
-"relay.py" = "patchferry/relay.py"
-
 [tool.hatch.build.targets.sdist]
-include = ["relay.py", "src/", "test_*.py", "demo.py", "benchmark.py", "sample-checkpoint.json",
-           "docs/", "examples/", "/*.md", "LICENSE"]
+include = ["src/", "tests/", "docs/", "examples/", "/*.md", "LICENSE"]
 exclude = [".github/"]

@@ -1,5 +1,5 @@
 name: Publish to PyPI
-# Never runs on its own: a maintainer (Pedro) starts it from the Actions tab on a version tag.
+# Never runs on its own: a maintainer starts it from the Actions tab on a version tag.
 # Uploads with PyPI Trusted Publishing (OIDC): no stored token.
 # Upload happens only if the built files are byte-identical to the reviewed digests committed in
 # .github/release-digests/<tag>.sha256, which are recorded from an independent build before tagging.
@@ -22,7 +22,7 @@ jobs:
       - run: python -m pip install --upgrade build twine
       - run: python -m build
       - run: python -m twine check --strict dist/*
-      - name: Tag must match the version in relay.py
+      - name: Tag must match the version in cli.py
         run: |
           test "$(ls dist/*.whl)" = "dist/patchferry-${GITHUB_REF_NAME#v}-py3-none-any.whl"
       - name: Built files must equal the reviewed digests
@@ -32,7 +32,7 @@ jobs:
           (cd dist && sha256sum --check --strict ../.github/release-digests/${GITHUB_REF_NAME}.sha256)
       - name: Unit tests, then a full hand-off with the installed wheel
         run: |
-          python -B -m unittest
+          python -B -m unittest discover -s tests
           python -m venv /tmp/venv
           /tmp/venv/bin/python -m pip install --no-index --no-deps dist/*.whl
           test "$(/tmp/venv/bin/patchferry --version)" = "patchferry ${GITHUB_REF_NAME#v}"

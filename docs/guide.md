@@ -1,17 +1,16 @@
-# Agent quickstart
+# Guide
 
-**Hit your usage limit halfway through a fix? Hand the task to another agent, Claude Code to Codex or back, at a verified commit.** PatchFerry hands off the *work*, not the chat: the receiver resumes on the recorded branch and commit, sees which acceptance criteria are done and which are pending, reproduces the last failing test, and holds a lease that fences out the previous owner. Chat-context tools tell the next agent what you said; PatchFerry checks that the code is where you said it is.
-
-This page is for a coding agent (Claude Code, Codex, Cursor, Aider, a LangGraph node) or the developer configuring one. It covers the two moments PatchFerry is for: stopping before the work is done, and picking up work someone else stopped.
-
-You need Python 3.12+ and Git 2.43+. PatchFerry has no dependencies.
+How to stop a task halfway and let someone else finish it. The examples pass a fix from Claude Code to Codex, but any two agents or people work the same way.
 
 ```console
-python -m pip install patchferry      # or: pipx install patchferry
-patchferry --version
+pip install patchferry
 ```
 
-Without installing, `python relay.py` from a [release](https://github.com/pedroplmz/patchferry/releases) works the same way.
+Three words you will see:
+
+- **Checkpoint:** a small JSON file that says where the code is and what is left to do.
+- **Queue:** a local SQLite file that remembers who holds each task.
+- **Generation:** a number that goes up with every change. You pass the current one, so an old copy can't overwrite a newer one.
 
 ## Before you start: one clean feature branch
 
@@ -22,7 +21,7 @@ Without installing, `python relay.py` from a [release](https://github.com/pedrop
 ## When you have to stop
 
 1. Commit what you have, even if tests fail.
-2. Write a checkpoint. The quickest way is `draft`, which reads the branch, head, base and scope from Git, so you only state the criteria and the next step:
+2. Write a checkpoint. `draft` is not in version 0.1.1 on PyPI yet: install from this repository to use it (`pip install git+https://github.com/pedroplmz/patchferry`), or write the file by hand as shown below. `draft` reads the branch, head, base and scope from Git, so you only state the criteria and the next step:
 
 ```console
 patchferry --repo . draft --task fix-negative-totals --owner claude \
@@ -96,6 +95,7 @@ Use `save` instead of `finish` for unfinished work, with `--pending` and a `--ne
 | `stale lease generation` | Someone else wrote since you last read | `inspect`, then retry with the current generation |
 | `stale checkpoint revision` | HEAD is not the recorded commit | `git switch <branch>` and `git reset --hard <head>` in a disposable checkout |
 | `dirty checkout` | Uncommitted or untracked files | Commit or remove them; use a clean clone |
+| `dirty checkout` on Windows, right after cloning | Git changed the line endings | Clone with `git clone -c core.autocrlf=false`, or add `* text=auto eol=lf` to `.gitattributes` |
 | `revision changes outside scope` | A commit since base touches another directory | Narrow the commits or start a new task with a wider scope |
 | `provider marked unavailable` | This actor interrupted the task earlier | Hand off to another registered actor |
 | `checkpoint policy changed` | Task, owner, base, scope or branch differs | Keep those fields as recorded |
@@ -135,6 +135,6 @@ Paste this into `CLAUDE.md`, `AGENTS.md` or your system prompt, adjusting paths:
 
 ## Limits
 
-PatchFerry is for agents and developers sharing one trusted machine. It does not authenticate actors, isolate untrusted repositories, or prove a test ran. Read the [threat model](../SECURITY.md).
+PatchFerry is for agents and people sharing one trusted machine. It does not authenticate actors, isolate untrusted repositories, or prove a test ran. Read the [security model](security-model.md).
 
 See [examples/langgraph](../examples/langgraph/) for a runnable two-agent graph.

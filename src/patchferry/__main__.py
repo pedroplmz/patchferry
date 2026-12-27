@@ -1,3 +1,3 @@
-from patchferry.relay import main
+from patchferry.cli import main
 
 raise SystemExit(main())

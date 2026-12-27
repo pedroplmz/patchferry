@@ -13,7 +13,7 @@ PatchFerry calls at the boundaries.
     python examples/langgraph/handoff_graph.py
 
 Set PATCHFERRY to the command that runs the CLI, for example PATCHFERRY=patchferry after
-`pip install patchferry` (default: this checkout's relay.py with the current interpreter).
+`pip install patchferry` (default: this checkout with the current interpreter).
 """
 import json
 import os
@@ -27,7 +27,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 
 ROOT = Path(__file__).resolve().parents[2]
-CLI = shlex.split(os.environ.get("PATCHFERRY", "")) or [sys.executable, "-B", str(ROOT / "relay.py")]
+CLI = shlex.split(os.environ.get("PATCHFERRY", "")) or [sys.executable, "-B", str(ROOT / "src" / "patchferry" / "cli.py")]
 GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="Example", GIT_AUTHOR_EMAIL="example@example.invalid",
                GIT_COMMITTER_NAME="Example", GIT_COMMITTER_EMAIL="example@example.invalid",
                PYTHONDONTWRITEBYTECODE="1")

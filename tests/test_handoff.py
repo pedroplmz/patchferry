@@ -8,9 +8,9 @@ import sys
 import tempfile
 import unittest
 
-CLI = Path(__file__).with_name("relay.py")
-sys.path.insert(0, str(CLI.parent))
-from relay import find_git
+CLI = Path(__file__).resolve().parents[1] / "src" / "patchferry" / "cli.py"
+sys.path.insert(0, str(CLI.parents[1]))
+from patchferry.cli import find_git
 
 def git(repo, *args):
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
