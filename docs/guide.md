@@ -2,6 +2,8 @@
 
 How to stop a task halfway and let someone else finish it. The examples pass a fix from Claude Code to Codex, but any two agents or people work the same way.
 
+Writing a script? See [command output](output.md) for the JSON fields, examples and error format.
+
 ```console
 pip install patchferry
 ```
